@@ -69,7 +69,6 @@ def main() -> int:
                         (video_id, title, upload_date, had_comments, had_live_chat, url, channel)
                         VALUES (%s,%s,%s,%s,%s,%s,%s)
                     """, [tuple(r) for r in batch])
-                    dst.commit()
                     print(f"Videos imported: {cur.rowcount if cur.rowcount >= 0 else 'batch'}", flush=True)
 
             with dst.cursor() as cur:
@@ -86,7 +85,6 @@ def main() -> int:
                          offset_ms, like_count, comment_type)
                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
                     """, [tuple(r) for r in batch])
-                    dst.commit()
                     imported += len(batch)
                     print(f"Comments imported: {imported}/{comment_count}", flush=True)
 
