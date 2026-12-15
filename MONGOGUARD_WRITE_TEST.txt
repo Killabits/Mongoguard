@@ -1,1 +1,0 @@
-Temporary test confirming that the ChatGPT GitHub connection can write to this repository.
