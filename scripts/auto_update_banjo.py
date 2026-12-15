@@ -120,6 +120,10 @@ def fetch_video_info(video_id: str, out_dir: Path) -> dict | None:
 
 def download_comments_and_chat(video_id: str, out_dir: Path) -> dict | None:
     """Write comments into info JSON and request live_chat subtitle/replay data."""
+    info_path = out_dir / f"{video_id}.info.json"
+    # Remove metadata from the preliminary lookup so a failed comment fetch
+    # cannot be mistaken for a successful, empty download.
+    info_path.unlink(missing_ok=True)
     result = run_cmd([
         "yt-dlp", "--skip-download", "--no-warnings", "--ignore-errors",
         "--write-info-json", "--write-comments", "--write-subs",
@@ -128,7 +132,6 @@ def download_comments_and_chat(video_id: str, out_dir: Path) -> dict | None:
         "-o", str(out_dir / "%(id)s.%(ext)s"),
         f"https://www.youtube.com/watch?v={video_id}",
     ])
-    info_path = out_dir / f"{video_id}.info.json"
     if not info_path.exists():
         if result.stderr:
             print(f"WARNING: comments/chat download issue for {video_id}: {result.stderr[-500:]}")
@@ -226,6 +229,7 @@ def main() -> int:
         print("ERROR: yt-dlp is not installed or not in PATH.")
         return 1
 
+    shutil.rmtree(TMP_DIR, ignore_errors=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA foreign_keys=ON")
@@ -258,7 +262,10 @@ def main() -> int:
                 if len(upload_date) != 8 or upload_date < cutoff:
                     continue
 
-                downloaded = download_comments_and_chat(video_id, TMP_DIR) or info
+                downloaded = download_comments_and_chat(video_id, TMP_DIR)
+                if downloaded is None:
+                    # Do not mark the video as processed; a later run can retry it.
+                    continue
                 title = downloaded.get("title") or info.get("title") or video_id
                 video_url = downloaded.get("webpage_url") or info.get("webpage_url") or f"https://www.youtube.com/watch?v={video_id}"
 
