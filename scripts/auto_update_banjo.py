@@ -283,6 +283,10 @@ def main():
                         (video_id,title,date,int(bool(comments)),int(bool(chat)),video_url,channel))
                     c_added = insert_rows(cur, video_id, "comment", comments)
                     l_added = insert_rows(cur, video_id, "live_chat", chat)
+                    if c_added:
+                        cur.execute("UPDATE videos SET had_comments=1 WHERE video_id=?", (video_id,))
+                    if l_added:
+                        cur.execute("UPDATE videos SET had_live_chat=1 WHERE video_id=?", (video_id,))
                     conn.commit()
                 else:
                     c_added, l_added = len(comments), len(chat)
