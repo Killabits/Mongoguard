@@ -769,6 +769,122 @@
   @media (max-width: 360px) {
     .btn-ghost, .btn-primary, .btn-secondary { font-size: 12.5px; padding: 9px 10px; }
   }
+
+  /* MongoGuard visual refresh — presentation only; existing IDs and JS remain intact. */
+  :root {
+    --bg: #080d18;
+    --panel: #111a2b;
+    --panel-raised: #172338;
+    --panel-hover: #1a2941;
+    --border: #263650;
+    --border-strong: #3a5272;
+    --text: #edf3fb;
+    --muted: #9aabc1;
+    --muted-dim: #71839c;
+    --accent: #73d6c3;
+    --accent-anjo: #73d6c3;
+    --accent-rask: #b7a0ff;
+    --radius: 12px;
+  }
+  body {
+    background:
+      radial-gradient(ellipse at 50% -18%, rgba(62,115,157,.22), transparent 44%),
+      var(--bg);
+    line-height: 1.55;
+  }
+  header {
+    background: rgba(8,13,24,.88);
+    border-bottom-color: rgba(115,145,180,.18);
+    padding-top: 20px;
+  }
+  .header-inner, .search-panel, main, .selection-bar-inner { max-width: 860px; }
+  .brand { gap: 15px; margin-bottom: 20px; }
+  .mark { width: 44px; height: 44px; }
+  .wordmark-main { font-family: var(--sans); font-size: 23px; letter-spacing: -.7px; }
+  .wordmark-sub { font-size: 12px; letter-spacing: .2px; }
+  .tab { border-radius: 9px 9px 0 0; padding: 11px 15px 13px; }
+  .tab.active { background: linear-gradient(180deg, rgba(115,214,195,.10), transparent); }
+  .type-filter { gap: 9px; margin: 14px 0 16px; }
+  .type-btn { border-radius: 999px; padding: 8px 16px; background: rgba(255,255,255,.025); }
+  .type-btn.active { background: rgba(115,214,195,.12); border-color: rgba(115,214,195,.65); color: #b8f5e9; }
+  .search-panel {
+    margin: 22px auto 0;
+    padding: 20px;
+    display: grid;
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+    gap: 14px;
+    background: linear-gradient(145deg, rgba(20,33,53,.96), rgba(15,24,40,.96));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 16px 42px rgba(0,0,0,.18);
+  }
+  .search-panel::before {
+    content: "Sök i kommentararkivet";
+    grid-column: 1 / -1;
+    color: var(--text);
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -.35px;
+    margin: 0 0 1px;
+  }
+  .field label { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 7px; }
+  input[type="text"] {
+    background: #0b1423;
+    border-color: #30425d;
+    border-radius: 10px;
+    padding: 14px 42px 14px 15px;
+    min-height: 50px;
+  }
+  input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(115,214,195,.11); }
+  main { padding-top: 20px; }
+  #status { min-height: 30px; font-size: 12px; letter-spacing: .015em; }
+  .entry {
+    background: linear-gradient(135deg, rgba(18,29,47,.98), rgba(15,24,40,.98));
+    border: 1px solid rgba(75,99,130,.42);
+    border-left: 3px solid var(--entry-color, var(--accent));
+    border-radius: 12px;
+    padding: 17px 18px;
+    margin-bottom: 12px;
+    box-shadow: 0 5px 16px rgba(0,0,0,.10);
+  }
+  .entry:hover { background: var(--panel-hover); border-color: var(--border-strong); }
+  .author { font-family: var(--sans); font-size: 14px; font-weight: 650; letter-spacing: -.1px; }
+  .channel-name { font-size: 11px; letter-spacing: .02em; }
+  .badge { background: rgba(255,255,255,.055); padding: 3px 8px; border-radius: 999px; }
+  .message { font-size: 14.5px; line-height: 1.65; color: #e4ecf7; }
+  .meta { border-top: 1px solid rgba(110,135,166,.14); padding-top: 9px; margin-top: 12px; font-size: 11px; }
+  #loadmore {
+    border-radius: 10px;
+    border-color: #354a68;
+    background: #121e31;
+    font-weight: 600;
+  }
+  #loadmore:hover { background: #1a2a42; border-color: var(--accent); }
+  .selection-bar { background: rgba(14,23,38,.96); border-top-color: var(--border-strong); }
+  .btn-ghost, .btn-primary, .btn-secondary { border-radius: 9px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #071b1a; }
+  #toast { border-radius: 12px; background: #1a2941; }
+  @media (max-width: 600px) {
+    header { padding: 14px 14px 0; }
+    .header-inner, .search-panel, main { max-width: none; }
+    .brand { margin-bottom: 14px; }
+    .wordmark-main { font-size: 21px; }
+    .search-panel {
+      margin: 14px 12px 0;
+      padding: 15px;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      border-radius: 14px;
+    }
+    .search-panel::before { font-size: 17px; }
+    main { padding: 14px 12px 110px; }
+    .entry { padding: 14px; }
+    .message { font-size: 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+
 </style>
 </head>
 <body>
