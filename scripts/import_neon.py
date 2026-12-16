@@ -32,16 +32,21 @@ def clean_message(value):
     return "\n".join(line.strip() for line in value.splitlines() if line.strip()).strip()
 
 
-def run(args):
-    p = subprocess.run(args, capture_output=True, text=True, check=False)
-    return p
+def run(args, timeout=60):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        stderr = exc.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        return subprocess.CompletedProcess(args, 124, "", f"Timed out after {timeout}s. {stderr}")
 
 
 def discover(channel_url):
     ids = []
     for tab in ("videos", "streams", "shorts"):
         p = run(["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s",
-                 f"{channel_url}/{tab}"])
+                 f"{channel_url}/{tab}"], timeout=30)
         if p.returncode != 0:
             # Fail closed: yt-dlp can return 1 for blocked/failed playlist
             # extraction. Treating that as an empty list would silently skip
@@ -124,7 +129,7 @@ def fetch(video_id, tmp):
     p = run(["yt-dlp", "--skip-download", "--no-warnings", "--write-info-json",
              "--write-comments", "--write-subs", "--sub-langs", "live_chat",
              "--sub-format", "json3/json", "-o", os.path.join(video_dir, "%(id)s.%(ext)s"),
-             f"https://www.youtube.com/watch?v={video_id}"])
+             f"https://www.youtube.com/watch?v={video_id}"], timeout=60)
     if not os.path.exists(info_path):
         return None, p.stderr[-500:], []
     try:
@@ -158,14 +163,14 @@ def init_db(conn):
     conn.commit()
 
 
-def choose_batch(conn, channel, known_ids):
+def choose_batch(conn, channel, known_ids, limit=None):
     if not known_ids:
         return []
     row = conn.execute("SELECT value FROM mongoguard_import_state WHERE key=%s",
                        (f"cursor:{channel}",)).fetchone()
     last = row["value"] if row else None
     start = (known_ids.index(last) + 1) % len(known_ids) if last in known_ids else 0
-    batch = [known_ids[(start+i) % len(known_ids)] for i in range(min(BATCH, len(known_ids)))]
+    batch = [known_ids[(start+i) % len(known_ids)] for i in range(min(BATCH if limit is None else limit, len(known_ids)))]
     # Do not advance the cursor here. A failed fetch must remain eligible
     # for retry on the next scheduled run.
     return batch
@@ -224,10 +229,11 @@ def main():
                     old_ids = [r["video_id"] for r in conn.execute(
                         "SELECT video_id FROM videos WHERE channel=%s AND upload_date >= %s ORDER BY upload_date DESC",
                         (channel, START_DATE)).fetchall()]
-                    batch = choose_batch(conn, channel, old_ids)
+                    new_batch = new_ids[:BATCH]
+                    batch = choose_batch(conn, channel, old_ids, max(0, BATCH - len(new_batch)))
                     conn.commit()
-                    todo = list(dict.fromkeys(new_ids + batch))
-                    print(f"{channel}: {len(new_ids)} new; {len(batch)} older videos queued")
+                    todo = list(dict.fromkeys(new_batch + batch))
+                    print(f"{channel}: {len(new_ids)} new found; {len(new_batch)} new and {len(batch)} older videos queued (limit {BATCH})")
                     for video_id in todo:
                         info, error, chat = fetch(video_id, tmp)
                         if not info:
