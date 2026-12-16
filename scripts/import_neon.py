@@ -133,28 +133,25 @@ def choose_batch(conn, channel, known_ids):
 
 def insert_rows(conn, video_id, kind, records):
     added = 0
+    fallback_occurrences = {}
     for item in records:
         source_id = str(item.get("source_id") or "").strip()
-        if source_id:
-            cur = conn.execute("""INSERT INTO comments
-              (video_id,author,author_channel_id,message,offset_ms,like_count,comment_type,source_comment_id)
-              VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
-              ON CONFLICT (video_id,comment_type,source_comment_id)
-              WHERE source_comment_id IS NOT NULL DO NOTHING""",
-              (video_id,item.get("author") or "",item.get("author_channel_id"),
-               item["message"],item.get("offset_ms"),item.get("like_count",0),kind,source_id))
-        else:
-            # Fallback fingerprint is deterministic and scoped to video + type.
-            fp = hashlib.sha256("\x1f".join((item.get("author") or "",item["message"],
-                str(item.get("offset_ms")))).encode()).hexdigest()
-            source_id = "fallback:" + fp
-            cur = conn.execute("""INSERT INTO comments
-              (video_id,author,author_channel_id,message,offset_ms,like_count,comment_type,source_comment_id)
-              VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
-              ON CONFLICT (video_id,comment_type,source_comment_id)
-              WHERE source_comment_id IS NOT NULL DO NOTHING""",
-              (video_id,item.get("author") or "",item.get("author_channel_id"),
-               item["message"],item.get("offset_ms"),item.get("like_count",0),kind,source_id))
+        if not source_id:
+            # Include occurrence number so identical legitimate messages in one
+            # video are preserved, while the same ordered export is idempotent.
+            identity = "\x1f".join((item.get("author") or "", item["message"],
+                                    str(item.get("offset_ms"))))
+            fp = hashlib.sha256(identity.encode()).hexdigest()
+            occurrence = fallback_occurrences.get(fp, 0)
+            fallback_occurrences[fp] = occurrence + 1
+            source_id = f"fallback:{fp}:{occurrence}"
+        cur = conn.execute("""INSERT INTO comments
+          (video_id,author,author_channel_id,message,offset_ms,like_count,comment_type,source_comment_id)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+          ON CONFLICT (video_id,comment_type,source_comment_id)
+          WHERE source_comment_id IS NOT NULL DO NOTHING""",
+          (video_id,item.get("author") or "",item.get("author_channel_id"),
+           item["message"],item.get("offset_ms"),item.get("like_count",0),kind,source_id))
         added += cur.rowcount
     return added
 
