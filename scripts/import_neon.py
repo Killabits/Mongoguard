@@ -42,8 +42,11 @@ def discover(channel_url):
     for tab in ("videos", "streams", "shorts"):
         p = run(["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s",
                  f"{channel_url}/{tab}"])
-        if p.returncode not in (0, 1):
-            raise RuntimeError(f"Playlist discovery failed: {p.stderr[-400:]}")
+        if p.returncode != 0:
+            # Fail closed: yt-dlp can return 1 for blocked/failed playlist
+            # extraction. Treating that as an empty list would silently skip
+            # newly published videos while marking the run successful.
+            raise RuntimeError(f"Playlist discovery failed for {tab}: {p.stderr[-400:]}")
         ids.extend(x.strip() for x in p.stdout.splitlines()
                    if re.fullmatch(r"[A-Za-z0-9_-]{11}", x.strip()))
     return list(dict.fromkeys(ids))
