@@ -166,10 +166,15 @@ def choose_batch(conn, channel, known_ids):
     last = row["value"] if row else None
     start = (known_ids.index(last) + 1) % len(known_ids) if last in known_ids else 0
     batch = [known_ids[(start+i) % len(known_ids)] for i in range(min(BATCH, len(known_ids)))]
+    # Do not advance the cursor here. A failed fetch must remain eligible
+    # for retry on the next scheduled run.
+    return batch
+
+
+def save_cursor(conn, channel, video_id):
     conn.execute("""INSERT INTO mongoguard_import_state(key,value,updated_at) VALUES(%s,%s,now())
       ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()""",
-      (f"cursor:{channel}", batch[-1]))
-    return batch
+      (f"cursor:{channel}", video_id))
 
 
 def insert_rows(conn, video_id, kind, records):
@@ -231,6 +236,8 @@ def main():
                             continue
                         date = str(info.get("upload_date") or "")
                         if len(date) != 8 or date < START_DATE:
+                            save_cursor(conn, channel, video_id)
+                            conn.commit()
                             continue
                         comments = []
                         for item in info.get("comments") or []:
@@ -257,6 +264,10 @@ def main():
                             conn.execute("UPDATE videos SET had_comments=true WHERE video_id=%s",(video_id,))
                         if l:
                             conn.execute("UPDATE videos SET had_live_chat=true WHERE video_id=%s",(video_id,))
+                        conn.commit()
+                        # Advance only after the video was fetched and its rows
+                        # were committed. Failed downloads are retried next run.
+                        save_cursor(conn, channel, video_id)
                         conn.commit()
                         stats["scanned"] += 1
                         stats["added_comments"] += c
