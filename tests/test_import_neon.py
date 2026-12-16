@@ -42,6 +42,23 @@ class NeonImporterUnitTests(unittest.TestCase):
         self.assertEqual(rows[0]["message"], "Hej världen")
         self.assertEqual(rows[0]["offset_ms"], 12500)
 
+    def test_parse_chat_reads_json3_events(self):
+        payload = {"events": [
+            {"tStartMs": 1500, "segs": [{"utf8": "Hej "}, {"utf8": "från chatten"}]},
+            {"tStartMs": 2500, "segs": [{"utf8": "😀"}]},
+        ]}
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".json3", delete=False) as f:
+            f.write(json.dumps(payload))
+            path = f.name
+        try:
+            rows = import_neon.parse_chat(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["message"], "Hej från chatten")
+        self.assertEqual(rows[0]["offset_ms"], 1500)
+        self.assertTrue(rows[0]["source_id"].startswith("json3:"))
+
     def test_fetch_uses_video_specific_directory(self):
         with tempfile.TemporaryDirectory() as root:
             with patch.object(import_neon, "run") as run:
