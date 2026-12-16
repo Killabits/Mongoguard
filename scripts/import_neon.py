@@ -129,7 +129,7 @@ def fetch(video_id, tmp, cookies_path=None):
     video_dir = os.path.join(tmp, video_id)
     os.makedirs(video_dir, exist_ok=True)
     info_path = os.path.join(video_dir, f"{video_id}.info.json")
-    args = ["yt-dlp", "--skip-download", "--no-warnings", "--format", "best/bestvideo+bestaudio", "--write-info-json",
+    args = ["yt-dlp", "--skip-download", "--no-warnings", "--write-info-json",
              "--write-comments", "--write-subs", "--sub-langs", "live_chat",
              "--sub-format", "json3/json", "-o", os.path.join(video_dir, "%(id)s.%(ext)s"),
              f"https://www.youtube.com/watch?v={video_id}"]
@@ -238,7 +238,9 @@ def main():
                     existing = conn.execute("SELECT video_id FROM videos WHERE channel=%s AND upload_date >= %s",
                                              (channel, START_DATE)).fetchall()
                     known = {r["video_id"] for r in existing}
-                    new_ids = [v for v in discovered if v not in known]
+                    skipped_rows = conn.execute("SELECT key FROM mongoguard_import_state WHERE key LIKE %s", (f"skip:{channel}:%",)).fetchall()
+                    skipped_ids = {r["key"].rsplit(":", 1)[-1] for r in skipped_rows}
+                    new_ids = [v for v in discovered if v not in known and v not in skipped_ids]
                     old_ids = [r["video_id"] for r in conn.execute(
                         "SELECT video_id FROM videos WHERE channel=%s AND upload_date >= %s ORDER BY upload_date DESC",
                         (channel, START_DATE)).fetchall()]
@@ -252,6 +254,9 @@ def main():
                         if not info:
                             stats["errors"] += 1
                             print(f"SKIP {video_id}: {error}")
+                            if "members-only content" in error.lower():
+                                conn.execute("INSERT INTO mongoguard_import_state(key,value,updated_at) VALUES(%s,%s,now()) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()", (f"skip:{channel}:{video_id}", "members-only"))
+                                conn.commit()
                             continue
                         date = str(info.get("upload_date") or "")
                         if len(date) != 8 or date < START_DATE:
