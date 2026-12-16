@@ -110,6 +110,11 @@ def fetch(video_id, tmp):
 
 
 def init_db(conn):
+    # The legacy SQLite import created explicit IDs; Neon has no identity/default.
+    # Add a sequence above the current maximum without rewriting existing rows.
+    conn.execute("CREATE SEQUENCE IF NOT EXISTS comments_id_seq")
+    conn.execute("SELECT setval('comments_id_seq', GREATEST(COALESCE((SELECT MAX(id) FROM comments), 0) + 1, 1), false)")
+    conn.execute("ALTER TABLE comments ALTER COLUMN id SET DEFAULT nextval('comments_id_seq')")
     conn.execute("""
       CREATE TABLE IF NOT EXISTS mongoguard_import_state (
         key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
