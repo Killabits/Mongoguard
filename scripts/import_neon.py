@@ -129,7 +129,7 @@ def fetch(video_id, tmp, cookies_path=None):
     video_dir = os.path.join(tmp, video_id)
     os.makedirs(video_dir, exist_ok=True)
     info_path = os.path.join(video_dir, f"{video_id}.info.json")
-    args = ["yt-dlp", "--skip-download", "--no-warnings", "--write-info-json",
+    args = ["yt-dlp", "--skip-download", "--no-warnings", "--format", "best/bestvideo+bestaudio", "--write-info-json",
              "--write-comments", "--write-subs", "--sub-langs", "live_chat",
              "--sub-format", "json3/json", "-o", os.path.join(video_dir, "%(id)s.%(ext)s"),
              f"https://www.youtube.com/watch?v={video_id}"]
