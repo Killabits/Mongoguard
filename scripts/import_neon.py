@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Append-only YouTube importer for MongoGuard's Neon PostgreSQL archive."""
+from __future__ import annotations
+
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+
+import emoji
+import psycopg
+from psycopg.rows import dict_row
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+START_DATE = "20240101"
+BATCH = max(1, int(os.getenv("MONGOGUARD_RESCAN_BATCH", "20")))
+CHANNELS = {
+    "ANJO1": "https://www.youtube.com/@ANJO1",
+    "MotVikten": "https://www.youtube.com/@MotVikten",
+    "CarlFredrikAlexanderRask": "https://www.youtube.com/@CarlFredrikAlexanderRask",
+}
+SHORTCODE = re.compile(r":[a-z0-9_+-]{2,}:", re.I)
+
+
+def clean_message(value):
+    value = SHORTCODE.sub("", str(value or ""))
+    value = emoji.replace_emoji(value, replace="")
+    return "\n".join(line.strip() for line in value.splitlines() if line.strip()).strip()
+
+
+def run(args):
+    p = subprocess.run(args, capture_output=True, text=True, check=False)
+    return p
+
+
+def discover(channel_url):
+    ids = []
+    for tab in ("videos", "streams"):
+        p = run(["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s",
+                 f"{channel_url}/{tab}"])
+        if p.returncode not in (0, 1):
+            raise RuntimeError(f"Playlist discovery failed: {p.stderr[-400:]}")
+        ids.extend(x.strip() for x in p.stdout.splitlines()
+                   if re.fullmatch(r"[A-Za-z0-9_-]{11}", x.strip()))
+    return list(dict.fromkeys(ids))
+
+
+def text_runs(runs):
+    return "".join(str(x.get("text", "")) for x in runs or [] if isinstance(x, dict))
+
+
+def parse_chat(path):
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            replay = obj.get("replayChatItemAction") or {}
+            actions = replay.get("actions", []) if replay else obj.get("actions", [])
+            offset = replay.get("videoOffsetTimeMsec")
+            for action in actions or []:
+                add = action.get("addChatItemAction") or action.get("addLiveChatTickerItemAction") or {}
+                item = add.get("item") or {}
+                renderer = next((item.get(k) for k in (
+                    "liveChatTextMessageRenderer", "liveChatPaidMessageRenderer")
+                    if isinstance(item.get(k), dict)), None)
+                if not renderer:
+                    continue
+                message = clean_message(text_runs((renderer.get("message") or {}).get("runs")))
+                if not message:
+                    continue
+                out.append({
+                    "source_id": renderer.get("id") or action.get("id"),
+                    "author": (renderer.get("authorName") or {}).get("simpleText", ""),
+                    "author_channel_id": renderer.get("authorExternalChannelId"),
+                    "message": message,
+                    "offset_ms": int(offset) if str(offset or "").isdigit() else None,
+                    "like_count": 0,
+                })
+    return out
+
+
+def fetch(video_id, tmp):
+    info_path = os.path.join(tmp, f"{video_id}.info.json")
+    p = run(["yt-dlp", "--skip-download", "--no-warnings", "--write-info-json",
+             "--write-comments", "--write-subs", "--sub-langs", "live_chat",
+             "--sub-format", "json3/json", "-o", os.path.join(tmp, "%(id)s.%(ext)s"),
+             f"https://www.youtube.com/watch?v={video_id}"])
+    if not os.path.exists(info_path):
+        return None, p.stderr[-500:]
+    try:
+        info = json.load(open(info_path, encoding="utf-8"))
+        return info, p.stderr[-500:]
+    except Exception as e:
+        return None, str(e)
+
+
+def init_db(conn):
+    conn.execute("""
+      CREATE TABLE IF NOT EXISTS mongoguard_import_state (
+        key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+      )""")
+    conn.execute("""
+      CREATE TABLE IF NOT EXISTS mongoguard_import_runs (
+        id bigserial PRIMARY KEY, started_at timestamptz NOT NULL DEFAULT now(),
+        finished_at timestamptz, status text NOT NULL, scanned integer NOT NULL DEFAULT 0,
+        added_comments integer NOT NULL DEFAULT 0, added_live_chat integer NOT NULL DEFAULT 0,
+        errors integer NOT NULL DEFAULT 0, details jsonb NOT NULL DEFAULT '{}'::jsonb
+      )""")
+    conn.commit()
+
+
+def choose_batch(conn, channel, known_ids):
+    if not known_ids:
+        return []
+    row = conn.execute("SELECT value FROM mongoguard_import_state WHERE key=%s",
+                       (f"cursor:{channel}",)).fetchone()
+    last = row["value"] if row else None
+    start = (known_ids.index(last) + 1) % len(known_ids) if last in known_ids else 0
+    batch = [known_ids[(start+i) % len(known_ids)] for i in range(min(BATCH, len(known_ids)))]
+    conn.execute("""INSERT INTO mongoguard_import_state(key,value,updated_at) VALUES(%s,%s,now())
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()""",
+      (f"cursor:{channel}", batch[-1]))
+    return batch
+
+
+def insert_rows(conn, video_id, kind, records):
+    added = 0
+    for item in records:
+        source_id = str(item.get("source_id") or "").strip()
+        if source_id:
+            cur = conn.execute("""INSERT INTO comments
+              (video_id,author,author_channel_id,message,offset_ms,like_count,comment_type,source_comment_id)
+              VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+              ON CONFLICT (video_id,comment_type,source_comment_id)
+              WHERE source_comment_id IS NOT NULL DO NOTHING""",
+              (video_id,item.get("author") or "",item.get("author_channel_id"),
+               item["message"],item.get("offset_ms"),item.get("like_count",0),kind,source_id))
+        else:
+            # Fallback fingerprint is deterministic and scoped to video + type.
+            fp = hashlib.sha256("\x1f".join((item.get("author") or "",item["message"],
+                str(item.get("offset_ms")))).encode()).hexdigest()
+            source_id = "fallback:" + fp
+            cur = conn.execute("""INSERT INTO comments
+              (video_id,author,author_channel_id,message,offset_ms,like_count,comment_type,source_comment_id)
+              VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+              ON CONFLICT (video_id,comment_type,source_comment_id)
+              WHERE source_comment_id IS NOT NULL DO NOTHING""",
+              (video_id,item.get("author") or "",item.get("author_channel_id"),
+               item["message"],item.get("offset_ms"),item.get("like_count",0),kind,source_id))
+        added += cur.rowcount
+    return added
+
+
+def main():
+    stats = {"scanned": 0, "added_comments": 0, "added_live_chat": 0, "errors": 0}
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=15) as conn:
+        # A PostgreSQL advisory lock prevents overlapping scheduled/manual runs.
+        lock = conn.execute("SELECT pg_try_advisory_lock(7261842026) AS locked").fetchone()["locked"]
+        if not lock:
+            print("Another MongoGuard import is already running; exiting cleanly.")
+            return
+        init_db(conn)
+        run_id = conn.execute("INSERT INTO mongoguard_import_runs(status) VALUES('running') RETURNING id").fetchone()["id"]
+        conn.commit()
+        try:
+            with tempfile.TemporaryDirectory(prefix="mongoguard-") as tmp:
+                for channel, url in CHANNELS.items():
+                    discovered = discover(url)
+                    existing = conn.execute("SELECT video_id FROM videos WHERE channel=%s AND upload_date >= %s",
+                                             (channel, START_DATE)).fetchall()
+                    known = {r["video_id"] for r in existing}
+                    new_ids = [v for v in discovered if v not in known]
+                    old_ids = [r["video_id"] for r in conn.execute(
+                        "SELECT video_id FROM videos WHERE channel=%s AND upload_date >= %s ORDER BY upload_date DESC",
+                        (channel, START_DATE)).fetchall()]
+                    batch = choose_batch(conn, channel, old_ids)
+                    conn.commit()
+                    todo = list(dict.fromkeys(new_ids + batch))
+                    print(f"{channel}: {len(new_ids)} new; {len(batch)} older videos queued")
+                    for video_id in todo:
+                        info, error = fetch(video_id, tmp)
+                        if not info:
+                            stats["errors"] += 1
+                            print(f"SKIP {video_id}: {error}")
+                            continue
+                        date = str(info.get("upload_date") or "")
+                        if len(date) != 8 or date < START_DATE:
+                            continue
+                        comments = []
+                        for item in info.get("comments") or []:
+                            if not isinstance(item, dict):
+                                continue
+                            message = clean_message(item.get("text"))
+                            if message:
+                                comments.append({
+                                    "source_id": item.get("id") or item.get("comment_id"),
+                                    "author": item.get("author"),
+                                    "author_channel_id": item.get("author_id"),
+                                    "message": message, "offset_ms": None,
+                                    "like_count": item.get("like_count") or 0,
+                                })
+                        chat = []
+                        for name in glob.glob(os.path.join(tmp, f"{video_id}*")):
+                            if name.endswith((".json", ".json3")) and not name.endswith(".info.json"):
+                                chat.extend(parse_chat(name))
+                        video_url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={video_id}"
+                        conn.execute("""INSERT INTO videos
+                          (video_id,title,upload_date,had_comments,had_live_chat,url,channel)
+                          VALUES(%s,%s,%s,%s,%s,%s,%s)
+                          ON CONFLICT(video_id) DO NOTHING""",
+                          (video_id,info.get("title") or video_id,date,bool(comments),bool(chat),video_url,channel))
+                        c = insert_rows(conn,video_id,"comment",comments)
+                        l = insert_rows(conn,video_id,"live_chat",chat)
+                        if c:
+                            conn.execute("UPDATE videos SET had_comments=true WHERE video_id=%s",(video_id,))
+                        if l:
+                            conn.execute("UPDATE videos SET had_live_chat=true WHERE video_id=%s",(video_id,))
+                        conn.commit()
+                        stats["scanned"] += 1
+                        stats["added_comments"] += c
+                        stats["added_live_chat"] += l
+                        print(f"{video_id}: +{c} comments, +{l} live chat")
+            status = "success" if stats["errors"] == 0 else ("partial" if stats["scanned"] else "failed")
+            conn.execute("""UPDATE mongoguard_import_runs SET finished_at=now(),status=%s,
+              scanned=%s,added_comments=%s,added_live_chat=%s,errors=%s,details=%s
+              WHERE id=%s""",
+              (status,stats["scanned"],stats["added_comments"],stats["added_live_chat"],
+               stats["errors"],json.dumps(stats),run_id))
+            conn.commit()
+            print(json.dumps({"run_id":run_id,"status":status,**stats}))
+        except Exception as exc:
+            conn.execute("""UPDATE mongoguard_import_runs SET finished_at=now(),status='failed',
+              errors=errors+1,details=%s WHERE id=%s""",
+              (json.dumps({"error":str(exc),**stats}),run_id))
+            conn.commit()
+            raise
+        finally:
+            conn.execute("SELECT pg_advisory_unlock(7261842026)")
+            conn.commit()
+
+
+if __name__ == "__main__":
+    main()
