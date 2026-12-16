@@ -16,7 +16,6 @@ import emoji
 import psycopg
 from psycopg.rows import dict_row
 
-DATABASE_URL = os.environ["DATABASE_URL"]
 START_DATE = "20240101"
 BATCH = max(1, int(os.getenv("MONGOGUARD_RESCAN_BATCH", "20")))
 CHANNELS = {
@@ -40,7 +39,7 @@ def run(args):
 
 def discover(channel_url):
     ids = []
-    for tab in ("videos", "streams"):
+    for tab in ("videos", "streams", "shorts"):
         p = run(["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s",
                  f"{channel_url}/{tab}"])
         if p.returncode not in (0, 1):
@@ -88,18 +87,26 @@ def parse_chat(path):
 
 
 def fetch(video_id, tmp):
-    info_path = os.path.join(tmp, f"{video_id}.info.json")
+    # Isolate each download: otherwise old chat files from a previous video
+    # can be imported again under the current video ID.
+    video_dir = os.path.join(tmp, video_id)
+    os.makedirs(video_dir, exist_ok=True)
+    info_path = os.path.join(video_dir, f"{video_id}.info.json")
     p = run(["yt-dlp", "--skip-download", "--no-warnings", "--write-info-json",
              "--write-comments", "--write-subs", "--sub-langs", "live_chat",
-             "--sub-format", "json3/json", "-o", os.path.join(tmp, "%(id)s.%(ext)s"),
+             "--sub-format", "json3/json", "-o", os.path.join(video_dir, "%(id)s.%(ext)s"),
              f"https://www.youtube.com/watch?v={video_id}"])
     if not os.path.exists(info_path):
-        return None, p.stderr[-500:]
+        return None, p.stderr[-500:], []
     try:
         info = json.load(open(info_path, encoding="utf-8"))
-        return info, p.stderr[-500:]
+        chat = []
+        for name in glob.glob(os.path.join(video_dir, f"{video_id}*")):
+            if name.endswith((".json", ".json3")) and not name.endswith(".info.json"):
+                chat.extend(parse_chat(name))
+        return info, p.stderr[-500:], chat
     except Exception as e:
-        return None, str(e)
+        return None, str(e), []
 
 
 def init_db(conn):
@@ -158,7 +165,7 @@ def insert_rows(conn, video_id, kind, records):
 
 def main():
     stats = {"scanned": 0, "added_comments": 0, "added_live_chat": 0, "errors": 0}
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=15) as conn:
+    with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, connect_timeout=15) as conn:
         # A PostgreSQL advisory lock prevents overlapping scheduled/manual runs.
         lock = conn.execute("SELECT pg_try_advisory_lock(7261842026) AS locked").fetchone()["locked"]
         if not lock:
@@ -183,7 +190,7 @@ def main():
                     todo = list(dict.fromkeys(new_ids + batch))
                     print(f"{channel}: {len(new_ids)} new; {len(batch)} older videos queued")
                     for video_id in todo:
-                        info, error = fetch(video_id, tmp)
+                        info, error, chat = fetch(video_id, tmp)
                         if not info:
                             stats["errors"] += 1
                             print(f"SKIP {video_id}: {error}")
@@ -204,10 +211,6 @@ def main():
                                     "message": message, "offset_ms": None,
                                     "like_count": item.get("like_count") or 0,
                                 })
-                        chat = []
-                        for name in glob.glob(os.path.join(tmp, f"{video_id}*")):
-                            if name.endswith((".json", ".json3")) and not name.endswith(".info.json"):
-                                chat.extend(parse_chat(name))
                         video_url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={video_id}"
                         conn.execute("""INSERT INTO videos
                           (video_id,title,upload_date,had_comments,had_live_chat,url,channel)
