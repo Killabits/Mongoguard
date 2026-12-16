@@ -55,34 +55,60 @@ def text_runs(runs):
 
 def parse_chat(path):
     out = []
+    def add_renderer(renderer, source_id=None, offset=None):
+        message = clean_message(text_runs((renderer.get("message") or {}).get("runs")))
+        if not message:
+            return
+        out.append({
+            "source_id": renderer.get("id") or source_id,
+            "author": (renderer.get("authorName") or {}).get("simpleText", ""),
+            "author_channel_id": renderer.get("authorExternalChannelId"),
+            "message": message,
+            "offset_ms": int(offset) if str(offset or "").isdigit() else None,
+            "like_count": 0,
+        })
+
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            replay = obj.get("replayChatItemAction") or {}
-            actions = replay.get("actions", []) if replay else obj.get("actions", [])
-            offset = replay.get("videoOffsetTimeMsec")
-            for action in actions or []:
-                add = action.get("addChatItemAction") or action.get("addLiveChatTickerItemAction") or {}
-                item = add.get("item") or {}
-                renderer = next((item.get(k) for k in (
-                    "liveChatTextMessageRenderer", "liveChatPaidMessageRenderer")
-                    if isinstance(item.get(k), dict)), None)
-                if not renderer:
-                    continue
-                message = clean_message(text_runs((renderer.get("message") or {}).get("runs")))
-                if not message:
-                    continue
+        raw = f.read()
+    # yt-dlp's json3 subtitle export is a single object with an events array.
+    try:
+        document = json.loads(raw)
+    except json.JSONDecodeError:
+        document = None
+    if isinstance(document, dict) and isinstance(document.get("events"), list):
+        for index, event in enumerate(document["events"]):
+            message = clean_message("".join(
+                str(seg.get("utf8", "")) for seg in event.get("segs", [])
+                if isinstance(seg, dict)
+            ))
+            if message:
+                offset = event.get("tStartMs")
+                identity = f"json3:{index}:{offset}:{hashlib.sha256(message.encode()).hexdigest()}"
                 out.append({
-                    "source_id": renderer.get("id") or action.get("id"),
-                    "author": (renderer.get("authorName") or {}).get("simpleText", ""),
-                    "author_channel_id": renderer.get("authorExternalChannelId"),
+                    "source_id": identity, "author": "", "author_channel_id": None,
                     "message": message,
                     "offset_ms": int(offset) if str(offset or "").isdigit() else None,
                     "like_count": 0,
                 })
+        return out
+
+    # YouTube live-chat replay JSON is newline-delimited replayChatItemAction data.
+    for line in raw.splitlines():
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        replay = obj.get("replayChatItemAction") or {}
+        actions = replay.get("actions", []) if replay else obj.get("actions", [])
+        offset = replay.get("videoOffsetTimeMsec")
+        for action in actions or []:
+            add = action.get("addChatItemAction") or action.get("addLiveChatTickerItemAction") or {}
+            item = add.get("item") or {}
+            renderer = next((item.get(k) for k in (
+                "liveChatTextMessageRenderer", "liveChatPaidMessageRenderer")
+                if isinstance(item.get(k), dict)), None)
+            if renderer:
+                add_renderer(renderer, action.get("id"), offset)
     return out
 
 
