@@ -1,0 +1,60 @@
+import unittest
+from unittest.mock import patch
+
+import app as mongo_app
+
+
+class SearchApiTests(unittest.TestCase):
+    def setUp(self):
+        mongo_app.app.config.update(TESTING=True)
+        self.client = mongo_app.app.test_client()
+
+    @patch("app.rows")
+    def test_health_checks_neon(self, rows):
+        rows.return_value = [{"?column?": 1}]
+        response = self.client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["database"], "neon")
+
+    @patch("app.rows")
+    def test_search_returns_existing_frontend_contract(self, rows):
+        rows.side_effect = [
+            [{"n": 1}],
+            [{
+                "author": "@test", "message": "sanning",
+                "offset_ms": 12500, "comment_type": "live_chat",
+                "title": "Testvideo", "upload_date": "20261201",
+                "channel": "ANJO1", "video_id": "abcdefghijk",
+            }],
+        ]
+        response = self.client.get("/api/search?q=sanning")
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["total"], 1)
+        item = body["results"][0]
+        self.assertEqual(item["author"], "@test")
+        self.assertEqual(item["video_title"], "Testvideo")
+        self.assertEqual(item["comment_type"], "live_chat")
+        self.assertEqual(item["offset_s"], 12)
+        self.assertEqual(item["url"], "https://www.youtube.com/watch?v=abcdefghijk&t=12s")
+
+    @patch("app.rows")
+    def test_search_filters_type_and_channel(self, rows):
+        rows.side_effect = [[{"n": 0}], []]
+        response = self.client.get("/api/search?q=hej&channel=ANJO1&type=comment")
+        self.assertEqual(response.status_code, 200)
+        sql, params = rows.call_args_list[0].args
+        self.assertIn("c.comment_type=%s", sql)
+        self.assertIn("v.channel=%s", sql)
+        self.assertEqual(params, ("hej", "ANJO1", "comment"))
+
+    def test_empty_search_does_not_query_database(self):
+        with patch("app.rows") as rows:
+            response = self.client.get("/api/search")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"results": [], "total": 0})
+        rows.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
