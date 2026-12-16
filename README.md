@@ -4,11 +4,9 @@ MongoGuard is a searchable archive of YouTube comments and live-chat messages.
 
 ## Neon-backed application
 
-The Flask search API now reads from the Neon PostgreSQL archive. The existing Swedish mobile-friendly interface is retained.
+The Flask search API reads from the Neon PostgreSQL archive. The existing Swedish mobile-friendly interface is retained.
 
-### Required environment
-
-Set `DATABASE_URL` to the Neon PostgreSQL connection string (pooled or direct connection, with SSL enabled). Do not commit the value to Git.
+Set `DATABASE_URL` to the Neon PostgreSQL connection string (SSL enabled) in the hosting environment. Never commit it to Git.
 
 Install and run:
 
@@ -17,7 +15,7 @@ pip install -r requirements.txt
 gunicorn app:app
 ```
 
-The host must provide outbound PostgreSQL connectivity to the Neon endpoint. The `/health` endpoint verifies the database connection; `/api/stats` returns archive totals.
+The `/health` endpoint verifies the database connection; `/api/stats` returns archive totals.
 
 ### API
 
@@ -29,11 +27,26 @@ The host must provide outbound PostgreSQL connectivity to the Neon endpoint. The
 
 Full-text queries use the existing PostgreSQL `search_document` GIN index.
 
-## Importer and scheduling
+## Automatic incremental importer
 
-The historical archive is stored in Neon. The existing importer in `scripts/auto_update_banjo.py` is a SQLite importer and is **not** a Neon-compatible scheduled worker. Do not schedule it against the production archive or point it at a disposable SQLite database and assume it updates Neon.
+`scripts/import_neon.py` is the Neon/PostgreSQL importer. It:
+- discovers public videos and streams from the three configured channels;
+- imports accessible comments and available live-chat replay;
+- skips emoji-only/empty messages and removes emoji from mixed messages;
+- uses stable source IDs and a PostgreSQL uniqueness constraint to avoid repeat inserts;
+- keeps the archive append-only and never deletes existing rows;
+- rotates through older archived videos in batches, so later comments/chat can be picked up;
+- uses a PostgreSQL advisory lock and records each run in `mongoguard_import_runs`.
 
-Automated incremental ingestion still requires a Neon-aware worker and a securely configured runtime secret. No credentials are stored in this repository. Restricted/member-only and age-gated videos may be skipped; public accessible videos should continue to be eligible.
+The GitHub Actions workflow `.github/workflows/neon-import.yml` is configured for every 15 minutes and manual runs. It requires one repository Actions secret:
+
+1. Open the repository **Settings → Secrets and variables → Actions**.
+2. Create a repository secret named `DATABASE_URL`.
+3. Paste the Neon PostgreSQL connection string (SSL enabled) as its value.
+
+The connection string is a secret and must not be added to source files, commits, or chat messages. The workflow runs on GitHub-hosted runners; for a public repository, standard GitHub-hosted runner usage is generally included at no charge within GitHub's usage limits.
+
+Restricted/member-only and age-gated videos may be skipped. The importer only collects content that yt-dlp can access without bypassing account restrictions.
 
 ## Data safety
 
