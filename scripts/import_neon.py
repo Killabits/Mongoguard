@@ -42,11 +42,14 @@ def run(args, timeout=60):
         return subprocess.CompletedProcess(args, 124, "", f"Timed out after {timeout}s. {stderr}")
 
 
-def discover(channel_url):
+def discover(channel_url, cookies_path=None):
     ids = []
     for tab in ("videos", "streams", "shorts"):
-        p = run(["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s",
-                 f"{channel_url}/{tab}"], timeout=30)
+        args = ["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s"]
+        if cookies_path:
+            args += ["--cookies", cookies_path]
+        args.append(f"{channel_url}/{tab}")
+        p = run(args, timeout=30)
         if p.returncode != 0:
             # Fail closed: yt-dlp can return 1 for blocked/failed playlist
             # extraction. Treating that as an empty list would silently skip
@@ -120,16 +123,19 @@ def parse_chat(path):
     return out
 
 
-def fetch(video_id, tmp):
+def fetch(video_id, tmp, cookies_path=None):
     # Isolate each download: otherwise old chat files from a previous video
     # can be imported again under the current video ID.
     video_dir = os.path.join(tmp, video_id)
     os.makedirs(video_dir, exist_ok=True)
     info_path = os.path.join(video_dir, f"{video_id}.info.json")
-    p = run(["yt-dlp", "--skip-download", "--no-warnings", "--write-info-json",
+    args = ["yt-dlp", "--skip-download", "--no-warnings", "--write-info-json",
              "--write-comments", "--write-subs", "--sub-langs", "live_chat",
              "--sub-format", "json3/json", "-o", os.path.join(video_dir, "%(id)s.%(ext)s"),
-             f"https://www.youtube.com/watch?v={video_id}"], timeout=60)
+             f"https://www.youtube.com/watch?v={video_id}"]
+    if cookies_path:
+        args[-1:-1] = ["--cookies", cookies_path]
+    p = run(args, timeout=60)
     if not os.path.exists(info_path):
         return None, p.stderr[-500:], []
     try:
@@ -220,8 +226,15 @@ def main():
         conn.commit()
         try:
             with tempfile.TemporaryDirectory(prefix="mongoguard-") as tmp:
+                cookie_data = os.environ.get("YOUTUBE_COOKIES", "")
+                cookies_path = None
+                if cookie_data.strip():
+                    cookies_path = os.path.join(tmp, "youtube-cookies.txt")
+                    with open(cookies_path, "w", encoding="utf-8") as cookie_file:
+                        cookie_file.write(cookie_data)
+                    os.chmod(cookies_path, 0o600)
                 for channel, url in CHANNELS.items():
-                    discovered = discover(url)
+                    discovered = discover(url, cookies_path)
                     existing = conn.execute("SELECT video_id FROM videos WHERE channel=%s AND upload_date >= %s",
                                              (channel, START_DATE)).fetchall()
                     known = {r["video_id"] for r in existing}
@@ -235,7 +248,7 @@ def main():
                     todo = list(dict.fromkeys(new_batch + batch))
                     print(f"{channel}: {len(new_ids)} new found; {len(new_batch)} new and {len(batch)} older videos queued (limit {BATCH})")
                     for video_id in todo:
-                        info, error, chat = fetch(video_id, tmp)
+                        info, error, chat = fetch(video_id, tmp, cookies_path)
                         if not info:
                             stats["errors"] += 1
                             print(f"SKIP {video_id}: {error}")
