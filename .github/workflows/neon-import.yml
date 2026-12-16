@@ -31,7 +31,7 @@ jobs:
       - name: Import new and changed archive entries
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          MONGOGUARD_RESCAN_BATCH: "20"
+          MONGOGUARD_RESCAN_BATCH: "2"
         run: |
           test -n "$DATABASE_URL" || (echo "::error::GitHub Actions secret DATABASE_URL is not configured"; exit 1)
           python scripts/import_neon.py
