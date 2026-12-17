@@ -3,6 +3,7 @@ name: MongoGuard Neon importer
 on:
   push:
     branches:
+      - main
       - neon-search-app
   schedule:
     - cron: "*/15 * * * *"
