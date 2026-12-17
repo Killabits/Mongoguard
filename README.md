@@ -38,11 +38,13 @@ Full-text queries use the existing PostgreSQL `search_document` GIN index.
 - rotates through older archived videos in batches, so later comments/chat can be picked up;
 - uses a PostgreSQL advisory lock and records each run in `mongoguard_import_runs`.
 
-The GitHub Actions workflow `.github/workflows/neon-import.yml` is configured for every 15 minutes and manual runs. It requires one repository Actions secret:
+The GitHub Actions workflow `.github/workflows/neon-import.yml` is configured for every 15 minutes and manual runs. It requires two repository Actions secrets:
 
 1. Open the repository **Settings → Secrets and variables → Actions**.
-2. Create a repository secret named `DATABASE_URL`.
-3. Paste the Neon PostgreSQL connection string (SSL enabled) as its value.
+2. Create `DATABASE_URL` with the Neon PostgreSQL connection string (SSL enabled).
+3. Create `YOUTUBE_COOKIES` with a YouTube session cookie export in Netscape format, if authenticated access is needed for the channels.
+
+Both values are read only by the workflow and must never be committed to Git. If either required secret is missing, the importer exits with an explicit error.
 
 The connection string is a secret and must not be added to source files, commits, or chat messages. The workflow runs on GitHub-hosted runners; for a public repository, standard GitHub-hosted runner usage is generally included at no charge within GitHub's usage limits.
 
