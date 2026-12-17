@@ -1,242 +1,125 @@
 #!/usr/bin/env python3
-"""
-Banjo - sökbart arkiv för kommentarer och live chat från flera kanaler
-(MotVikten, ANJO1, CarlFredrikAlexanderRask).
-"""
-
+"""MongoGuard Flask app backed by Neon PostgreSQL."""
 import os
-import re
-import sqlite3
-from urllib.parse import quote
-from flask import Flask, g, jsonify, render_template, request
+import psycopg
+from psycopg.rows import dict_row
+from flask import Flask, jsonify, render_template, request
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-
-def resolve_db_path() -> str:
-    env_path = os.environ.get("BANJO_DB")
-    if env_path:
-        return os.path.abspath(env_path)
-    for candidate in ("Banjo.db", "banjo.db"):
-        full = os.path.join(BASE_DIR, candidate)
-        if os.path.exists(full):
-            return full
-    return os.path.join(BASE_DIR, "Banjo.db")
-
-
-DB_PATH = resolve_db_path()
+DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("NEON_DATABASE_URL")
 VALID_TYPES = {"all", "comment", "live_chat"}
-TOKEN_RE = re.compile(r"[0-9A-Za-zÀ-ÖØ-öø-ÿ_]+", re.UNICODE)
-
 app = Flask(__name__)
 
+def rows(sql, params=()):
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL saknas; konfigurera Neon-anslutningen i driftmiljön.")
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
 
-def open_readonly_connection(path: str) -> sqlite3.Connection:
-    if os.path.exists(path):
-        uri = f"file:{quote(path)}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
-    else:
-        conn = sqlite3.connect(path, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA temp_store = MEMORY")
-    conn.execute("PRAGMA cache_size = -16000")
-    return conn
-
-
-def get_db() -> sqlite3.Connection:
-    if "db" not in g:
-        g.db = open_readonly_connection(DB_PATH)
-    return g.db
-
-
-@app.teardown_appcontext
-def close_db(exception=None):
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
-
-
-def build_fts_query(raw_query: str) -> str:
-    """
-    Bygger ett säkert FTS5-uttryck med implicit AND mellan rena ord
-    så specialtecken och FTS5-operatorer inte orsakar syntaxfel.
-    """
-    tokens = TOKEN_RE.findall(raw_query)
-    if not tokens:
-        return ""
-    return " AND ".join(f'"{t}"' for t in tokens)
-
-
-def parse_non_negative_int(raw_value: str | None, default: int, max_value: int | None = None) -> int:
-    if raw_value is None or raw_value.strip() == "":
-        return default
+def as_int(value, default, maximum=None):
     try:
-        val = int(raw_value)
+        n = int(value)
+        if n < 0: return default
+        return min(n, maximum) if maximum is not None else n
     except (TypeError, ValueError):
         return default
-    if val < 0:
-        return default
-    if max_value is not None:
-        return min(val, max_value)
-    return val
 
-
-@app.route("/")
+@app.get("/")
 def index():
     return render_template("index.html")
 
-
-@app.route("/api/channels")
-def api_channels():
-    """Returnerar tillgängliga kanaler + antal kommentarer per kanal, för flikarna."""
+@app.get("/health")
+def health():
     try:
-        db = get_db()
-        rows = db.execute(
-            """SELECT v.channel AS channel, COUNT(*) AS n
-               FROM comments c
-               JOIN videos v ON v.video_id = c.video_id
-               WHERE v.channel IS NOT NULL
-               GROUP BY v.channel
-               ORDER BY n DESC"""
-        ).fetchall()
-        return jsonify([{"channel": r["channel"], "count": r["n"]} for r in rows])
-    except sqlite3.Error as exc:
-        app.logger.error("Fel i /api/channels: %s", exc)
-        return jsonify({"error": "Databasfel vid hämtning av kanaler"}), 500
+        rows("SELECT 1")
+        return jsonify({"status":"ok","database":"neon"})
+    except Exception:
+        app.logger.exception("Neon health check failed")
+        return jsonify({"status":"error","database":"unavailable"}), 503
 
-
-@app.route("/api/authors")
-def api_authors():
-    """Autocomplete: returnerar matchande användarnamn medan man skriver."""
-    q = request.args.get("q", "").strip()
-    channel = request.args.get("channel", "all").strip()
-    if len(q) < 1:
-        return jsonify([])
-
+@app.get("/api/stats")
+def stats():
     try:
-        db = get_db()
-        if channel and channel != "all":
-            rows = db.execute(
-                """SELECT c.author AS author, COUNT(*) AS n
-                   FROM comments c
-                   JOIN videos v ON v.video_id = c.video_id
-                   WHERE v.channel = ? AND c.author LIKE ? COLLATE NOCASE
-                   GROUP BY c.author
-                   ORDER BY n DESC
-                   LIMIT 10""",
-                (channel, f"%{q}%"),
-            ).fetchall()
+        totals = rows("SELECT (SELECT COUNT(*) FROM videos)::bigint AS videos,(SELECT COUNT(*) FROM comments)::bigint AS posts")[0]
+        channels = rows("""SELECT v.channel,COUNT(*)::bigint AS posts,
+          COUNT(*) FILTER (WHERE c.comment_type='comment')::bigint AS comments,
+          COUNT(*) FILTER (WHERE c.comment_type='live_chat')::bigint AS live_chat
+          FROM comments c JOIN videos v ON v.video_id=c.video_id
+          GROUP BY v.channel ORDER BY posts DESC""")
+        return jsonify({**totals,"channels":channels})
+    except Exception:
+        app.logger.exception("Stats failed")
+        return jsonify({"error":"Kunde inte läsa arkivstatistik"}),500
+
+@app.get("/api/channels")
+def channels():
+    try:
+        data=rows("""SELECT v.channel,COUNT(*)::bigint AS n FROM comments c
+          JOIN videos v ON v.video_id=c.video_id WHERE v.channel IS NOT NULL
+          GROUP BY v.channel ORDER BY n DESC""")
+        return jsonify([{"channel":r["channel"],"count":r["n"]} for r in data])
+    except Exception:
+        app.logger.exception("Channels failed")
+        return jsonify({"error":"Databasfel vid hämtning av kanaler"}),500
+
+@app.get("/api/authors")
+def authors():
+    q=request.args.get("q","").strip()
+    channel=request.args.get("channel","all").strip()
+    if not q: return jsonify([])
+    try:
+        if channel and channel!="all":
+            data=rows("""SELECT c.author,COUNT(*)::bigint AS n FROM comments c
+              JOIN videos v ON v.video_id=c.video_id
+              WHERE v.channel=%s AND c.author ILIKE %s GROUP BY c.author ORDER BY n DESC LIMIT 10""",
+              (channel,f"%{q}%"))
         else:
-            rows = db.execute(
-                """SELECT author, COUNT(*) AS n
-                   FROM comments
-                   WHERE author LIKE ? COLLATE NOCASE
-                   GROUP BY author
-                   ORDER BY n DESC
-                   LIMIT 10""",
-                (f"%{q}%",),
-            ).fetchall()
+            data=rows("""SELECT author,COUNT(*)::bigint AS n FROM comments
+              WHERE author ILIKE %s GROUP BY author ORDER BY n DESC LIMIT 10""",(f"%{q}%",))
+        return jsonify([{"author":r["author"],"count":r["n"]} for r in data])
+    except Exception:
+        app.logger.exception("Authors failed")
+        return jsonify({"error":"Databasfel vid författarsökning"}),500
 
-        return jsonify([{"author": r["author"], "count": r["n"]} for r in rows])
-    except sqlite3.Error as exc:
-        app.logger.error("Fel i /api/authors: %s", exc)
-        return jsonify({"error": "Databasfel vid författarsökning"}), 500
-
-
-@app.route("/api/search")
-def api_search():
-    """
-    Huvudsökning. Stödjer:
-      - author: filtrera på delvis användarnamn
-      - q: ett eller flera ord (fritextsökning via FTS5, AND mellan orden)
-      - channel: 'all' (default) eller ett specifikt kanalnamn
-      - type: 'all' (default), 'comment' eller 'live_chat'
-    Minst ett av author/q måste anges.
-    """
-    author = request.args.get("author", "").strip()
-    raw_query = request.args.get("q", "").strip()
-    channel = request.args.get("channel", "all").strip()
-    comment_type = request.args.get("type", "all").strip()
-    if comment_type not in VALID_TYPES:
-        comment_type = "all"
-
-    limit = parse_non_negative_int(request.args.get("limit"), default=50, max_value=200)
-    offset = parse_non_negative_int(request.args.get("offset"), default=0)
-
-    if not author and not raw_query:
-        return jsonify({"results": [], "total": 0})
-
-    fts_query = build_fts_query(raw_query) if raw_query else ""
-    if raw_query and not fts_query and not author:
-        return jsonify({"results": [], "total": 0})
-
+@app.get("/api/search")
+def search():
+    author=request.args.get("author","").strip()
+    q=request.args.get("q","").strip()
+    channel=request.args.get("channel","all").strip()
+    kind=request.args.get("type","all").strip()
+    if kind not in VALID_TYPES: kind="all"
+    limit=as_int(request.args.get("limit"),50,200)
+    offset=as_int(request.args.get("offset"),0)
+    if not author and not q: return jsonify({"results":[],"total":0})
+    where=[]; params=[]
+    if q: where.append("c.search_document @@ plainto_tsquery('simple',%s)"); params.append(q)
+    if author: where.append("c.author ILIKE %s"); params.append(f"%{author}%")
+    if channel and channel!="all": where.append("v.channel=%s"); params.append(channel)
+    if kind!="all": where.append("c.comment_type=%s"); params.append(kind)
+    clause=" AND ".join(where)
     try:
-        db = get_db()
-        params = []
-        where = []
-        joins = ["JOIN videos v ON v.video_id = c.video_id"]
+        total=rows(f"""SELECT COUNT(*)::bigint AS n FROM comments c
+          JOIN videos v ON v.video_id=c.video_id WHERE {clause}""",tuple(params))[0]["n"]
+        data=rows(f"""SELECT c.author,c.message,c.offset_ms,c.comment_type,
+          v.title,v.upload_date,v.channel,v.video_id FROM comments c
+          JOIN videos v ON v.video_id=c.video_id WHERE {clause}
+          ORDER BY v.upload_date DESC NULLS LAST,c.offset_ms ASC NULLS LAST,c.id DESC
+          LIMIT %s OFFSET %s""",tuple(params+[limit,offset]))
+        result=[]
+        for r in data:
+            sec=int(r["offset_ms"]/1000) if r["offset_ms"] is not None else None
+            url=f"https://www.youtube.com/watch?v={r['video_id']}"
+            if sec: url+=f"&t={sec}s"
+            result.append({"author":r["author"],"message":r["message"],
+              "video_title":r["title"],"upload_date":r["upload_date"],
+              "comment_type":r["comment_type"],"channel":r["channel"],
+              "url":url,"offset_s":sec})
+        return jsonify({"results":result,"total":total})
+    except Exception:
+        app.logger.exception("Search failed")
+        return jsonify({"error":"Databasfel vid sökning"}),500
 
-        if fts_query:
-            joins.append("JOIN comments_fts f ON c.id = f.rowid")
-            where.append("comments_fts MATCH ?")
-            params.append(fts_query)
-
-        if author:
-            where.append("c.author LIKE ? COLLATE NOCASE")
-            params.append(f"%{author}%")
-
-        if channel and channel != "all":
-            where.append("v.channel = ?")
-            params.append(channel)
-
-        if comment_type != "all":
-            where.append("c.comment_type = ?")
-            params.append(comment_type)
-
-        where_sql = " AND ".join(where) if where else "1=1"
-        joins_sql = " ".join(joins)
-
-        total = db.execute(
-            f"SELECT COUNT(*) FROM comments c {joins_sql} WHERE {where_sql}",
-            params,
-        ).fetchone()[0]
-
-        rows = db.execute(
-            f"""SELECT c.id, c.video_id, c.author, c.message, c.offset_ms,
-                       c.like_count, c.comment_type, v.title, v.upload_date, v.channel
-                FROM comments c
-                {joins_sql}
-                WHERE {where_sql}
-                ORDER BY v.upload_date DESC, c.offset_ms ASC, c.id DESC
-                LIMIT ? OFFSET ?""",
-            params + [limit, offset],
-        ).fetchall()
-
-        results = []
-        for r in rows:
-            offset_s = int(r["offset_ms"] / 1000) if r["offset_ms"] else None
-            url = f"https://www.youtube.com/watch?v={r['video_id']}"
-            if offset_s:
-                url += f"&t={offset_s}s"
-            results.append({
-                "author": r["author"],
-                "message": r["message"],
-                "video_title": r["title"],
-                "upload_date": r["upload_date"],
-                "comment_type": r["comment_type"],
-                "channel": r["channel"],
-                "url": url,
-                "offset_s": offset_s,
-            })
-
-        return jsonify({"results": results, "total": total})
-    except sqlite3.Error as exc:
-        app.logger.error("Fel i /api/search: %s", exc)
-        return jsonify({"error": "Databasfel vid sökning"}), 500
-
-
-if __name__ == "__main__":
-    if not os.path.exists(DB_PATH):
-        print(f"VARNING: hittar ingen databas på {DB_PATH}")
-    debug_enabled = os.environ.get("FLASK_DEBUG", "0") == "1"
-    app.run(debug=debug_enabled, port=5000)
+if __name__=="__main__":
+    app.run(host="0.0.0.0",port=int(os.environ.get("PORT","5000")),
+            debug=os.environ.get("FLASK_DEBUG")=="1")

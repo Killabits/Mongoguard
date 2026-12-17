@@ -1417,7 +1417,7 @@ async function runSearch(append = false) {
 }
 
 function renderEntry(r, index) {
-  const typeLabel = r.comment_type === 'live_chat' ? 'live chat' : 'kommentar';
+  const typeLabel = r.comment_type === 'live_chat' ? 'Livechatt' : 'Kommentar';
   const time = r.offset_s !== null && r.offset_s !== undefined ? formatOffset(r.offset_s) : null;
   const color = r.channel ? colorForChannel(r.channel) : 'var(--accent)';
   return `
@@ -1567,7 +1567,7 @@ copyBtn.addEventListener('click', async () => {
     if (!r) return '';
     const time = r.offset_s != null ? formatOffset(r.offset_s) : null;
     const channel = r.channel ? displayName(r.channel) : '';
-    const typeLabel = r.comment_type === 'live_chat' ? 'live chat' : 'kommentar';
+    const typeLabel = r.comment_type === 'live_chat' ? 'Livechatt' : 'Kommentar';
     const header = [
       r.author || 'Okänd',
       channel,

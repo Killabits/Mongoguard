@@ -1,0 +1,39 @@
+name: MongoGuard Neon importer
+
+on:
+  push:
+    branches:
+      - neon-search-app
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: mongoguard-neon-import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install importer dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "psycopg[binary]>=3.2,<4" "emoji>=2.14,<3" yt-dlp
+      - name: Import new and changed archive entries
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+          MONGOGUARD_RESCAN_BATCH: "2"
+        run: |
+          test -n "$DATABASE_URL" || (echo "::error::GitHub Actions secret DATABASE_URL is not configured"; exit 1)
+          test -n "$YOUTUBE_COOKIES" || (echo "::error::GitHub Actions secret YOUTUBE_COOKIES is not configured; export a Netscape-format cookie file from a YouTube session and add it as a repository Actions secret."; exit 1)
+          python scripts/import_neon.py
