@@ -56,22 +56,19 @@ Restricted/member-only and age-gated videos may be skipped. The importer only co
 - Never commit database files, YouTube exports, credentials, or `.env` files.
 - Keep the original SQLite archive as a separate backup until the hosted Neon application is verified.
 
-## Deploy the web app to Google Cloud Run
+## Deploy the web app to Render
 
-The workflow `.github/workflows/deploy-cloud-run.yml` deploys the Flask app to Cloud Run in `europe-north1` (Stockholm) when app files change on `main`, or when manually started. It uses scale-to-zero, 512 MiB RAM, and a maximum of two instances.
+The repository includes `render.yaml`, a Render Blueprint for the Flask app. It uses the Dockerfile, deploys in Frankfurt on the Free web-service plan, checks `/health`, and enables automatic deploys from `main`.
 
-One-time Google Cloud setup is required:
+One-time setup:
 
-1. Create/select a Google Cloud project and attach a billing account. Enable **Cloud Run**, **Cloud Build**, **Artifact Registry**, and **Secret Manager** APIs.
-2. In Secret Manager, create a secret named `DATABASE_URL` containing the Neon connection string. Grant the Cloud Run runtime service account (usually `PROJECT_NUMBER-compute@developer.gserviceaccount.com`) **Secret Manager Secret Accessor** on that secret.
-3. Create a deployment service account for GitHub Actions. Grant it **Cloud Run Admin**, **Cloud Run Source Developer**, and **Service Account User** on the project. Grant the Cloud Build service account **Cloud Run Builder**.
-4. Create a JSON key for the deployment service account and add these GitHub repository Actions secrets under **Settings → Secrets and variables → Actions**:
-   - `GCP_PROJECT_ID`: the Google Cloud project ID.
-   - `GCP_SA_KEY`: the full JSON key contents.
-5. Run **Actions → Deploy MongoGuard to Google Cloud Run → Run workflow**.
+1. Sign up for Render and connect the GitHub account that can access `Killabits/Mongoguard`.
+2. In the Render Dashboard, choose **New → Blueprint** and select this repository and the `main` branch. Render reads `render.yaml` and creates the `mongoguard` web service.
+3. When prompted, set `DATABASE_URL` to the Neon PostgreSQL connection string. Add it as a secret environment variable in Render; do not commit it to GitHub or share it in chat.
+4. Deploy the Blueprint. Render builds the Dockerfile and starts the app with Gunicorn. The health check at `/health` verifies that the app can reach Neon.
 
-Do not put the Neon connection string in GitHub or source code; it belongs in Google Secret Manager. Do not share the service-account key in chat or commit it to the repository.
+After setup, pushes to `main` automatically trigger deployment through Render. No Google account, Google Cloud project, or Google billing setup is needed.
 
-### Cost note
+### Free-tier limitations
 
-Cloud Run has a monthly free usage allowance and scales to zero, but Google Cloud requires billing to be enabled. Cloud Build, Artifact Registry storage, network egress, and usage beyond free allowances can still incur charges. A zero-cost month is possible for light use, not guaranteed. Set a small budget alert in Google Cloud Billing before deploying.
+Render Free web services sleep after 15 minutes without inbound traffic and typically take about a minute to wake. The local filesystem is ephemeral, so the app must use Neon for persistent data. Render may suspend free services that initiate unusually high outbound traffic, including repeated requests to an external database. Free usage is not a production SLA; monitor Render usage and service events. See [Render's free-instance limits](https://render.com/docs/free) and [Flask deployment guide](https://render.com/docs/deploy-flask).
