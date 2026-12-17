@@ -55,3 +55,23 @@ Restricted/member-only and age-gated videos may be skipped. The importer only co
 - The archive is append-only; do not delete existing comments or live-chat rows.
 - Never commit database files, YouTube exports, credentials, or `.env` files.
 - Keep the original SQLite archive as a separate backup until the hosted Neon application is verified.
+
+## Deploy the web app to Google Cloud Run
+
+The workflow `.github/workflows/deploy-cloud-run.yml` deploys the Flask app to Cloud Run in `europe-north1` (Stockholm) when app files change on `main`, or when manually started. It uses scale-to-zero, 512 MiB RAM, and a maximum of two instances.
+
+One-time Google Cloud setup is required:
+
+1. Create/select a Google Cloud project and attach a billing account. Enable **Cloud Run**, **Cloud Build**, **Artifact Registry**, and **Secret Manager** APIs.
+2. In Secret Manager, create a secret named `DATABASE_URL` containing the Neon connection string. Grant the Cloud Run runtime service account (usually `PROJECT_NUMBER-compute@developer.gserviceaccount.com`) **Secret Manager Secret Accessor** on that secret.
+3. Create a deployment service account for GitHub Actions. Grant it **Cloud Run Admin**, **Cloud Run Source Developer**, and **Service Account User** on the project. Grant the Cloud Build service account **Cloud Run Builder**.
+4. Create a JSON key for the deployment service account and add these GitHub repository Actions secrets under **Settings → Secrets and variables → Actions**:
+   - `GCP_PROJECT_ID`: the Google Cloud project ID.
+   - `GCP_SA_KEY`: the full JSON key contents.
+5. Run **Actions → Deploy MongoGuard to Google Cloud Run → Run workflow**.
+
+Do not put the Neon connection string in GitHub or source code; it belongs in Google Secret Manager. Do not share the service-account key in chat or commit it to the repository.
+
+### Cost note
+
+Cloud Run has a monthly free usage allowance and scales to zero, but Google Cloud requires billing to be enabled. Cloud Build, Artifact Registry storage, network egress, and usage beyond free allowances can still incur charges. A zero-cost month is possible for light use, not guaranteed. Set a small budget alert in Google Cloud Billing before deploying.
