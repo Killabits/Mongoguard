@@ -905,7 +905,7 @@
         <span class="wordmark-sub">Kommentararkiv &amp; livechatt</span>
       </div>
     </div>
-    <nav class="view-nav" aria-label="Vyer"><button type="button" class="view-btn active" data-view="search">Sök</button><button type="button" class="view-btn" data-view="deleted">Raderade kommentarer</button><button type="button" class="view-btn" data-view="leaderboard">Topplista</button></nav>
+    <nav class="view-nav" aria-label="Vyer"><button type="button" class="view-btn active" data-view="search">Sök</button><button type="button" class="view-btn" data-view="deleted">Raderade kommentarer</button><button type="button" class="view-btn" data-view="leaderboard">Topplistan (test)</button></nav>
     <div class="tabs-wrap" id="tabsWrap">
       <div class="tabs" id="tabs" role="tablist" aria-label="Kanaler">
         <div class="tab active" data-channel="all" style="--tab-color: var(--accent);" role="tab" aria-selected="true" tabindex="0">Alla</div>
@@ -938,7 +938,7 @@
 </div>
 
 <main>
-  <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplista</h2><p id="leaderboardScope">Hela arkivet, exklusive de 10 senaste videorna</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol><div class="leader-lookup"><label for="leaderLookup">Hitta placering för ett ord eller en fras</label><div class="leader-filter"><input id="leaderLookup" type="text" placeholder="t.ex. temu eller dag in dag ut"><button type="button" id="leaderLookupBtn">Sök</button></div><p id="leaderLookupResult" aria-live="polite"></p></div></section></div></section>
+  <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplistan (test)</h2><p id="leaderboardScope">Hela arkivet, alla videor och kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol><div class="leader-lookup"><label for="leaderLookup">Hitta placering för ett ord eller en fras</label><div class="leader-filter"><input id="leaderLookup" type="text" placeholder="t.ex. temu eller dag in dag ut"><button type="button" id="leaderLookupBtn">Sök</button></div><p id="leaderLookupResult" aria-live="polite"></p></div></section></div></section>
   <div id="status" aria-live="polite"></div>
   <div id="results" role="feed"></div>
   <div id="empty">
@@ -1694,7 +1694,7 @@ document.addEventListener('keydown', (e) => {
 
 async function loadLeaderboard(){
   leaderTerms.innerHTML='<li>Laddar…</li>';
-  try{const exclude=document.getElementById('leaderExclude').value.trim();const params=new URLSearchParams();if(exclude)params.set('exclude',exclude);const lookup=document.getElementById('leaderLookup').value.trim();if(lookup)params.set('lookup',lookup);const response=await fetch('/api/leaderboard?'+params.toString());if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();document.getElementById('leaderboardScope').textContent='Hela arkivet, exklusive de 10 senaste videorna ('+data.videos+' videor). Räknar kommentarer/meddelanden som innehåller ordet eller frasen.';
+  try{const exclude=document.getElementById('leaderExclude').value.trim();const params=new URLSearchParams();if(exclude)params.set('exclude',exclude);const lookup=document.getElementById('leaderLookup').value.trim();if(lookup)params.set('lookup',lookup);const response=await fetch('/api/leaderboard?'+params.toString());if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();document.getElementById('leaderboardScope').textContent='Hela arkivet: '+data.videos+' videor över alla kanaler. Räknar kommentarer/meddelanden som innehåller ordet eller frasen.';
     const render=function(items,field){return items.length?items.map(function(item){return '<li><span>'+escapeHtml(item[field])+'</span><span class="leader-count">'+Number(item.count).toLocaleString('sv-SE')+'</span></li>';}).join(''):'<li>Inga data ännu</li>';};
     leaderTerms.innerHTML=render(data.terms,'term');const found=document.getElementById('leaderLookupResult');if(data.lookup){found.textContent=data.lookup.rank?'#'+data.lookup.rank+' – '+data.lookup.term+': '+Number(data.lookup.count).toLocaleString('sv-SE')+' kommentarer/meddelanden':'Ingen träff för “'+data.lookup.term+'” i urvalet.';}else{found.textContent='';}
   }catch(error){leaderTerms.innerHTML='<li>Kunde inte läsa topplistan. Försök igen senare.</li>';document.getElementById('leaderboardScope').textContent='Topplistan kunde inte laddas.';}
