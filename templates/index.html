@@ -892,6 +892,7 @@
 .leader-help{font-size:12px;line-height:1.5;color:var(--muted);margin:-7px 0 12px}.leader-filter{display:flex;gap:8px;margin-bottom:12px}.leader-filter input{min-width:0;flex:1;background:var(--input, #0b1423);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font:inherit;font-size:13px}.leader-filter button{border:1px solid var(--border);background:var(--panel-2, #1a2940);color:var(--text);border-radius:8px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}.leader-filter button:active{transform:translateY(1px)}
 
 .leader-lookup{border-top:1px solid var(--border);margin-top:14px;padding-top:14px}.leader-lookup label{display:block;color:var(--muted);font-size:12px;margin-bottom:8px}.leader-lookup p{font-size:13px;color:var(--text);margin:4px 0 0}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -937,7 +938,7 @@
 </div>
 
 <main>
-  <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplista</h2><p id="leaderboardScope">Senaste 10 videorna totalt över alla kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest aktiva användare</h3><ol id="leaderUsers" class="leader-list"></ol></section><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol><div class="leader-lookup"><label for="leaderLookup">Hitta placering för ett ord eller en fras</label><div class="leader-filter"><input id="leaderLookup" type="text" placeholder="t.ex. temu eller dag in dag ut"><button type="button" id="leaderLookupBtn">Sök</button></div><p id="leaderLookupResult" aria-live="polite"></p></div></section></div></section>
+  <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplista</h2><p id="leaderboardScope">Senaste 10 videorna totalt över alla kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol><div class="leader-lookup"><label for="leaderLookup">Hitta placering för ett ord eller en fras</label><div class="leader-filter"><input id="leaderLookup" type="text" placeholder="t.ex. temu eller dag in dag ut"><button type="button" id="leaderLookupBtn">Sök</button></div><p id="leaderLookupResult" aria-live="polite"></p></div></section></div></section>
   <div id="status" aria-live="polite"></div>
   <div id="results" role="feed"></div>
   <div id="empty">
