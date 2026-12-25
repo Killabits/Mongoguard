@@ -1018,7 +1018,16 @@
 <main>
   <div id="deletedHeading" class="leaderboard-heading" hidden><h2>Raderade kommentarer</h2><p>Kommentarer som har bekräftats saknade vid minst tre fullständiga kontroller. Originaltexten finns kvar i arkivet.</p></div>
   <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplistan (test)</h2><p id="leaderboardScope">Hela arkivet, alla videor och kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol><div class="leader-lookup"><label for="leaderLookup">Hitta placering för ett ord eller en fras</label><div class="leader-filter"><input id="leaderLookup" type="text" placeholder="t.ex. temu eller dag in dag ut"><button type="button" id="leaderLookupBtn">Sök</button></div><p id="leaderLookupResult" aria-live="polite"></p></div></section></div></section>
-  <div id="status" aria-live="polite"></div>
+  <div class="results-toolbar">
+    <div id="status" aria-live="polite"></div>
+    <label class="sort-control" for="sortOrder">
+      Sortera
+      <select id="sortOrder" aria-label="Sortera sökresultat">
+        <option value="newest" selected>Senaste</option>
+        <option value="oldest">Äldsta</option>
+      </select>
+    </label>
+  </div>
   <div id="results" role="feed"></div>
   <div id="empty">
     <div class="empty-icon" aria-hidden="true">
