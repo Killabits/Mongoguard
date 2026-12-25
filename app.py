@@ -94,9 +94,12 @@ def authors():
 _leaderboard_cache = {"created": 0.0, "data": None}
 _LEADERBOARD_CACHE_SECONDS = 300
 
+# Full archive leaderboard cache. Counts are distinct messages, not occurrences.
+_leaderboard_cache = {"created": 0.0, "data": None}
+_LEADERBOARD_CACHE_SECONDS = 300
+
 @app.get("/api/leaderboard")
 def leaderboard():
-    """Rank words and phrases by distinct messages across the complete archive."""
     import time
     try:
         now = time.time()
@@ -121,43 +124,43 @@ def leaderboard():
                 cur.execute("SELECT COUNT(*)::int AS n FROM videos")
                 video_count = cur.fetchone()["n"]
                 cur.execute("""
-                    WITH source AS MATERIALIZED (
-                      SELECT id, regexp_split_to_array(lower(message), '[^[:alnum:]åäö]+') AS words
-                      FROM comments
-                      WHERE message IS NOT NULL AND BTRIM(message) <> ''
-                    ),
-                    terms AS (
-                      SELECT s.id, n.n AS size,
-                             array_to_string(s.words[g.i:g.i+n.n-1], ' ') AS term,
-                             s.words[g.i:g.i+n.n-1] AS parts
-                      FROM source s
-                      CROSS JOIN LATERAL generate_series(1, 4) AS n(n)
-                      CROSS JOIN LATERAL generate_series(1, cardinality(s.words)-n.n+1) AS g(i)
+                    WITH words AS (
+                      SELECT DISTINCT c.id, lower(token) AS term
+                      FROM comments c
+                      CROSS JOIN LATERAL regexp_split_to_table(
+                        c.message, '[^[:alnum:]åäö]+'
+                      ) AS token
+                      WHERE length(token) >= 3
                     ),
                     counts AS (
-                      SELECT term, COUNT(DISTINCT id)::bigint AS count
-                      FROM terms
-                      WHERE length(term) >= 3
-                        AND NOT (term = ANY(%s))
-                        AND (size > 1 OR length(term) >= 3)
-                        AND (size = 1 OR EXISTS (
-                          SELECT 1 FROM unnest(parts) AS part(word)
-                          WHERE length(part.word) >= 3 AND NOT (part.word = ANY(%s))
-                        ))
+                      SELECT term, COUNT(*)::bigint AS count
+                      FROM words
+                      WHERE NOT (term = ANY(%s))
                       GROUP BY term
                     ),
                     ranked AS (
-                      SELECT term, count, ROW_NUMBER() OVER (ORDER BY count DESC, term ASC) AS rank
+                      SELECT term, count,
+                        ROW_NUMBER() OVER (ORDER BY count DESC, term ASC) AS rank
                       FROM counts
                     )
                     SELECT term, count, rank FROM ranked
                     ORDER BY rank
-                """, (stopwords, stopwords))
+                    LIMIT 10000
+                """, (stopwords,))
                 ranked = cur.fetchall()
+                lookups = {row["term"]: {"term": row["term"], "count": int(row["count"]), "rank": int(row["rank"])}
+                           for row in ranked}
+                if lookup and lookup not in lookups:
+                    cur.execute("""
+                        SELECT COUNT(*)::bigint AS count
+                        FROM comments
+                        WHERE strpos(lower(message), %s) > 0
+                    """, (lookup,))
+                    phrase_count = int(cur.fetchone()["count"])
+                    if phrase_count:
+                        lookups[lookup] = {"term": lookup, "count": phrase_count, "rank": None}
 
         terms = [{"term": row["term"], "count": int(row["count"])} for row in ranked[:10]]
-        lookups = {row["term"]: {"term": row["term"], "count": int(row["count"]), "rank": int(row["rank"])}
-                   for row in ranked}
         payload = {"videos": video_count, "terms": terms, "lookup": None}
         _leaderboard_cache.update({"created": time.time(), "data": {
             "exclude": sorted(excluded), "payload": payload, "lookups": lookups
