@@ -90,63 +90,117 @@ def authors():
         return jsonify({"error":"Databasfel vid författarsökning"}),500
 
 
+# Small process-local cache avoids repeating the full archive scan on every visit.
+_leaderboard_cache = {"created": 0.0, "data": None}
+_LEADERBOARD_CACHE_SECONDS = 300
+
 @app.get("/api/leaderboard")
 def leaderboard():
-    """Rank terms by unique messages across the complete archive."""
+    """Rank words and phrases by unique messages across the complete archive."""
+    import re
+    import time
     try:
-        import re
-        default_stop = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick man mig dig sig min mitt mina din ditt dina vår vårt våra era ert deras denna detta dessa sådant sådana någon några något ingen inget inga härifrån därifrån upp ner ut in då nu sedan redan också väl nog ju väl bara väl typ alltså asså ba liksom typiskt väldigt ganska kanske måste borde ska skulle blir blev vara varit är var har hade haft gör gjorde gjort säger sa sägerna säger väl sådär sånt såna sådant hela själv själva samma annan andra annat mycket många mest mindre lite liten stora stor bra fint kul roligt trevligt tack tackar hej hallå godmorgon godnatt ja nej jo nä mm mmm haha hahaha hehe lol omg ok okej okej då typ va väl fan jävla jävlar fuck shit damn the a an and or but if then than this that those these is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
+        now = time.time()
+        lookup = request.args.get("lookup", "").strip().casefold()
         custom = request.args.get("exclude", "")
-        excluded = default_stop | {part.strip().casefold() for part in custom.split(",") if part.strip()}
+        excluded = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick man mig dig sig min mitt mina din ditt dina vår vårt våra era ert deras denna detta dessa sådant sådana någon några något ingen inget inga härifrån därifrån upp ner ut in då nu sedan redan också väl nog ju väl bara väl typ alltså asså ba liksom typiskt väldigt ganska kanske måste borde ska skulle blir blev vara varit är var har hade haft gör gjorde gjort säger sa sägerna säger väl sådär sånt såna sådant hela själv själva samma annan andra annat mycket många mest mindre lite liten stora stor bra fint kul roligt trevligt tack tackar hej hallå godmorgon godnatt ja nej jo nä mm mmm haha hahaha hehe lol omg ok okej okej då typ va väl fan jävla jävlar fuck shit damn the a an and or but if then than this that those is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
+        excluded.update(part.strip().casefold() for part in custom.split(",") if part.strip())
+        cache_key = tuple(sorted(excluded))
+        cached = _leaderboard_cache["data"]
+        if cached and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS and cached.get("exclude_key") == cache_key:
+            data = dict(cached["payload"])
+            if lookup:
+                data["lookup"] = cached["lookups"].get(lookup)
+                if data["lookup"] is None:
+                    data["lookup"] = {"term": lookup, "count": 0, "rank": None}
+            else:
+                data["lookup"] = None
+            return jsonify(data)
+
         token_pattern = re.compile(r"[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö0-9_-]*")
-        counts = {}
-        video_count = 0
+        def terms_for(message):
+            tokens = [t.casefold() for t in token_pattern.findall(message or "")]
+            found = set()
+            for token in tokens:
+                if len(token) >= 3 and token not in excluded:
+                    found.add(token)
+            for size in (2, 3, 4):
+                for pos in range(len(tokens) - size + 1):
+                    phrase_tokens = tokens[pos:pos + size]
+                    if any(len(t) < 2 for t in phrase_tokens):
+                        continue
+                    phrase = " ".join(phrase_tokens)
+                    if phrase not in excluded and not all(t in excluded for t in phrase_tokens):
+                        found.add(phrase)
+            return found
+
         if not DATABASE_URL:
             raise RuntimeError("DATABASE_URL saknas")
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
-            # Scan the complete archive in batches to keep memory usage bounded.
             with conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*)::int AS n FROM videos")
                 video_count = cur.fetchone()["n"]
-            with conn.cursor(name="leaderboard_message_scan", row_factory=dict_row) as cur:
-                cur.execute("""SELECT c.message
-                FROM comments c
-                WHERE c.message IS NOT NULL AND BTRIM(c.message) <> ''""")
+
+            # First pass: bounded frequent-term candidate discovery. This prevents
+            # millions of rare phrases from exhausting the web service's memory.
+            candidates = {}
+            capacity = 50000
+            with conn.cursor(name="leaderboard_candidates", row_factory=dict_row) as cur:
+                cur.execute("SELECT message FROM comments WHERE message IS NOT NULL AND BTRIM(message) <> ''")
                 while True:
-                    batch = cur.fetchmany(2000)
+                    batch = cur.fetchmany(3000)
                     if not batch:
                         break
                     for row in batch:
-                        tokens = [t.casefold() for t in token_pattern.findall(row["message"] or "")]
-                        terms_in_message = set()
-                        for token in tokens:
-                            if len(token) >= 3 and token not in excluded:
-                                terms_in_message.add(token)
-                        for size in (2, 3, 4):
-                            for pos in range(len(tokens) - size + 1):
-                                phrase_tokens = tokens[pos:pos + size]
-                                if any(len(t) < 2 for t in phrase_tokens):
-                                    continue
-                                phrase = " ".join(phrase_tokens)
-                                if phrase not in excluded and not all(t in excluded for t in phrase_tokens):
-                                    terms_in_message.add(phrase)
-                        for term in terms_in_message:
-                            counts[term] = counts.get(term, 0) + 1
-        ranked_terms = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-        lookup = request.args.get("lookup", "").strip().casefold()
-        lookup_result = None
-        if lookup:
-            try:
-                lookup_result = {"term":lookup,"count":counts.get(lookup,0),
-                    "rank":next((rank for rank,(term,_) in enumerate(ranked_terms,1) if term==lookup),None)}
-            except Exception:
-                lookup_result = {"term":lookup,"count":0,"rank":None}
-        return jsonify({"videos":video_count,
-          "terms":[{"term":term,"count":count} for term,count in ranked_terms[:10]],
-          "lookup":lookup_result,"excluded_count":len(excluded)})
+                        for term in terms_for(row["message"]):
+                            if term in candidates:
+                                candidates[term] += 1
+                            elif len(candidates) < capacity:
+                                candidates[term] = 1
+                            else:
+                                # Misra-Gries decrement, bounded by candidate capacity.
+                                for key in list(candidates):
+                                    value = candidates[key] - 1
+                                    if value <= 0:
+                                        del candidates[key]
+                                    else:
+                                        candidates[key] = value
+
+            # Second pass: exact counts for candidates, plus the requested lookup term.
+            exact = {term: 0 for term in candidates}
+            if lookup:
+                exact.setdefault(lookup, 0)
+            with conn.cursor(name="leaderboard_exact", row_factory=dict_row) as cur:
+                cur.execute("SELECT message FROM comments WHERE message IS NOT NULL AND BTRIM(message) <> ''")
+                while True:
+                    batch = cur.fetchmany(3000)
+                    if not batch:
+                        break
+                    for row in batch:
+                        for term in terms_for(row["message"]):
+                            if term in exact:
+                                exact[term] += 1
+
+        ranked = sorted(((term, count) for term, count in exact.items() if term in candidates),
+                        key=lambda item: (-item[1], item[0]))
+        terms = [{"term": term, "count": count} for term, count in ranked[:10]]
+        ranks = {term: rank for rank, (term, _) in enumerate(ranked, 1)}
+        lookups = {}
+        for term, count in exact.items():
+            if term == lookup:
+                lookups[term] = {"term": term, "count": count, "rank": ranks.get(term)}
+        payload = {"videos": video_count, "terms": terms, "excluded_count": len(excluded)}
+        _leaderboard_cache.update({"created": time.time(), "data": {
+            "exclude_key": cache_key, "payload": payload, "lookups": lookups
+        }})
+        result = dict(payload)
+        result["lookup"] = lookups.get(lookup) if lookup else None
+        if lookup and result["lookup"] is None:
+            result["lookup"] = {"term": lookup, "count": 0, "rank": None}
+        return jsonify(result)
     except Exception:
         app.logger.exception("Leaderboard failed")
-        return jsonify({"error":"Kunde inte skapa topplistan"}),500
+        return jsonify({"error": "Kunde inte skapa topplistan"}), 500
 
 @app.get("/api/search")
 def search():
