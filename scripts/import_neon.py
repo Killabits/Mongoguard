@@ -270,11 +270,15 @@ def main():
                     old_ids = [r["video_id"] for r in conn.execute(
                         "SELECT video_id FROM videos WHERE channel=%s AND upload_date >= %s ORDER BY upload_date DESC",
                         (channel, START_DATE)).fetchall()]
+                    # Prioritize the two newest already-archived videos on every run.
+                    # Separately rotate through older videos so the full archive keeps getting refreshed.
                     new_batch = new_ids[:BATCH]
-                    batch = choose_batch(conn, channel, old_ids, max(0, BATCH - len(new_batch)))
+                    latest_ids = old_ids[:2]
+                    older_ids = [video_id for video_id in old_ids if video_id not in set(latest_ids)]
+                    older_batch = choose_batch(conn, channel, older_ids, BATCH)
                     conn.commit()
-                    todo = list(dict.fromkeys(new_batch + batch))
-                    print(f"{channel}: {len(new_ids)} new found; {len(new_batch)} new and {len(batch)} older videos queued (limit {BATCH})")
+                    todo = list(dict.fromkeys(new_batch + latest_ids + older_batch))
+                    print(f"{channel}: {len(new_ids)} new found; {len(new_batch)} new, {len(latest_ids)} newest existing and {len(older_batch)} rotating older videos queued")
                     for video_id in todo:
                         info, error, chat = fetch(video_id, tmp, cookies_path)
                         if not info:
