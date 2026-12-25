@@ -1733,7 +1733,7 @@ async function searchLeaderboardPhrase(){
     const response=await fetch('/api/leaderboard/lookup?q='+encodeURIComponent(phrase));
     const data=await response.json();
     if(!response.ok)throw new Error(data.error||'HTTP '+response.status);
-    found.textContent='“'+data.term+'”: '+Number(data.count).toLocaleString('sv-SE')+' kommentarer/meddelanden.';
+    found.textContent=(data.rank?'#'+data.rank+' – ':'')+'“'+data.term+'”: '+Number(data.count).toLocaleString('sv-SE')+' kommentarer/meddelanden.';
   }catch(error){
     found.textContent='Sökningen misslyckades. Försök igen.';
   }finally{button.disabled=false;}
