@@ -945,6 +945,8 @@
     min-height: 32px; font: 11px var(--sans); cursor: pointer;
   }
   .entry-copy:hover, .entry-copy:focus-visible { color: var(--text); border-color: var(--accent); }
+  .deleted-info { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:10px; color:var(--muted-dim); font:11px var(--sans); }
+  .badge-deleted { color:#fda4af; background:rgba(190,35,65,.2); }
   .search-highlight { background: rgba(245,190,75,.22); color: #ffe2a1; border-radius: 3px; padding: 0 1px; }
   #status { gap: 5px; }
   #status::first-letter { color: var(--text); }
@@ -1011,7 +1013,7 @@
 </div>
 
 <main>
-  <div id="deletedHeading" class="leaderboard-heading" hidden><h2>Raderade kommentarer</h2><p>Kommentarer som saknats vid minst tre fullständiga kontroller. Originaltexten finns kvar i arkivet.</p></div>
+  <div id="deletedHeading" class="leaderboard-heading" hidden><h2>Raderade kommentarer</h2><p>Kommentarer som har bekräftats saknade vid minst tre fullständiga kontroller. Originaltexten finns kvar i arkivet.</p></div>
   <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplistan (test)</h2><p id="leaderboardScope">Hela arkivet, alla videor och kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol><div class="leader-lookup"><label for="leaderLookup">Hitta placering för ett ord eller en fras</label><div class="leader-filter"><input id="leaderLookup" type="text" placeholder="t.ex. temu eller dag in dag ut"><button type="button" id="leaderLookupBtn">Sök</button></div><p id="leaderLookupResult" aria-live="polite"></p></div></section></div></section>
   <div id="status" aria-live="polite"></div>
   <div id="results" role="feed"></div>
@@ -1453,7 +1455,7 @@ async function runSearch(append = false) {
       loadMoreBtn.style.display = 'none';
       emptyBox.style.display = 'block';
       emptyBox.querySelector('.empty-title').textContent = activeView==='deleted' ? 'Inga raderade kommentarer hittades' : 'Inga träffar';
-      emptyBox.querySelector('.empty-hint').textContent = activeView==='deleted' ? 'Kommentarer visas här när de har saknats vid minst tre fullständiga kontroller.' : 'Prova ett annat sökord, användarnamn eller byt filter.';
+      emptyBox.querySelector('.empty-hint').textContent = activeView==='deleted' ? 'Kommentarer visas här när de har bekräftats raderade vid minst tre fullständiga kontroller.' : 'Prova ett annat sökord, användarnamn eller byt filter.';
       return;
     }
 
@@ -1493,6 +1495,12 @@ function renderEntry(r, index) {
   const time = r.offset_s !== null && r.offset_s !== undefined ? formatOffset(r.offset_s) : null;
   const date = formatUploadDate(r.upload_date);
   const color = r.channel ? colorForChannel(r.channel) : 'var(--accent)';
+  const deletedInfo = r.is_deleted
+    ? '<div class="deleted-info"><span class="badge badge-deleted">Raderad</span>' +
+      (r.first_missing_at ? '<span>Först upptäckt: ' + escapeHtml(formatUploadDate(r.first_missing_at)) + '</span>' : '') +
+      (r.last_missing_at ? '<span>Senast kontrollerad: ' + escapeHtml(formatUploadDate(r.last_missing_at)) + '</span>' : '') +
+      '</div>'
+    : '';
   return '<div class="entry" style="--entry-color: ' + color + ';" data-index="' + index + '">' +
     '<div class="entry-top"><span class="entry-left">' +
     '<label class="entry-select-wrap"><input type="checkbox" class="entry-select" data-index="' + index + '" aria-label="Markera kommentar för export"></label>' +
@@ -1501,6 +1509,7 @@ function renderEntry(r, index) {
     (r.channel ? '<span class="channel-dot" style="--entry-color: ' + color + ';"></span><span class="channel-name">' + escapeHtml(displayName(r.channel)) + '</span>' : '') +
     '<span class="badge">' + typeLabel + '</span></span></div>' +
     '<div class="message">' + highlightSearchTerms(r.message || '') + '</div>' +
+    deletedInfo +
     '<div class="meta"><a href="' + escapeAttr(r.url || '#') + '" target="_blank" rel="noopener">' +
     (time ? '<span class="video-time">' + escapeHtml(time) + '</span>' : '') +
     (r.video_title ? '<span class="video-title">' + escapeHtml(r.video_title) + '</span>' : '') +
