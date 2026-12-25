@@ -190,10 +190,13 @@ def leaderboard_lookup():
         return jsonify({"term": "", "count": 0, "rank": None})
     try:
         import re
-        normalized = " ".join(re.findall(r"[\\wåäö]+", phrase, flags=re.UNICODE))
+        words = re.findall(r"[\wåäö]+", phrase, flags=re.UNICODE)
+        normalized = " ".join(words)
         if not normalized:
             return jsonify({"term": phrase, "count": 0, "rank": None})
-        pattern = r"(^|[^[:alnum:]åäö])" + re.escape(normalized).replace(r"\\ ", r"\\s+") + r"([^[:alnum:]åäö]|$)"
+        escaped = re.escape(normalized)
+        escaped = re.sub(r"\s+", r"\\s+", escaped)
+        pattern = r"(^|[^[:alnum:]_])" + escaped + r"([^[:alnum:]_]|$)"
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = '120000ms'")
