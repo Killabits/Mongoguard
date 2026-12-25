@@ -155,6 +155,7 @@ def init_db(conn):
     conn.execute("CREATE SEQUENCE IF NOT EXISTS comments_id_seq")
     conn.execute("SELECT setval('comments_id_seq', GREATEST(COALESCE((SELECT MAX(id) FROM comments), 0) + 1, 1), false)")
     conn.execute("ALTER TABLE comments ALTER COLUMN id SET DEFAULT nextval('comments_id_seq')")
+    conn.execute("ALTER TABLE comments ADD COLUMN IF NOT EXISTS comment_created_at TIMESTAMPTZ")
     conn.execute("""
       CREATE TABLE IF NOT EXISTS mongoguard_import_state (
         key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
@@ -228,12 +229,12 @@ def insert_rows(conn, video_id, kind, records):
             fallback_occurrences[fp] = occurrence + 1
             source_id = f"fallback:{fp}:{occurrence}"
         cur = conn.execute("""INSERT INTO comments
-          (video_id,author,author_channel_id,message,offset_ms,like_count,comment_type,source_comment_id)
-          VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+          (video_id,author,author_channel_id,message,offset_ms,like_count,comment_type,source_comment_id,comment_created_at)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)
           ON CONFLICT (video_id,comment_type,source_comment_id)
           WHERE source_comment_id IS NOT NULL DO NOTHING""",
           (video_id,item.get("author") or "",item.get("author_channel_id"),
-           item["message"],item.get("offset_ms"),item.get("like_count",0),kind,source_id))
+           item["message"],item.get("offset_ms"),item.get("like_count",0),kind,source_id,item.get("comment_created_at")))
         added += cur.rowcount
     return added
 
@@ -301,6 +302,7 @@ def main():
                                     "author_channel_id": item.get("author_id"),
                                     "message": message, "offset_ms": None,
                                     "like_count": item.get("like_count") or 0,
+                                    "comment_created_at": datetime.fromtimestamp(float(item["timestamp"]), timezone.utc) if item.get("timestamp") not in (None, "") else None,
                                 })
                         video_url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={video_id}"
                         conn.execute("""INSERT INTO videos
