@@ -90,116 +90,82 @@ def authors():
         return jsonify({"error":"Databasfel vid författarsökning"}),500
 
 
-# Small process-local cache avoids repeating the full archive scan on every visit.
+# Cached full-archive leaderboard results; database performs aggregation set-wise.
 _leaderboard_cache = {"created": 0.0, "data": None}
 _LEADERBOARD_CACHE_SECONDS = 300
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    """Rank words and phrases by unique messages across the complete archive."""
-    import re
+    """Rank words and phrases by distinct messages across the complete archive."""
     import time
     try:
         now = time.time()
         lookup = request.args.get("lookup", "").strip().casefold()
         custom = request.args.get("exclude", "")
-        excluded = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick man mig dig sig min mitt mina din ditt dina vår vårt våra era ert deras denna detta dessa sådant sådana någon några något ingen inget inga härifrån därifrån upp ner ut in då nu sedan redan också väl nog ju väl bara väl typ alltså asså ba liksom typiskt väldigt ganska kanske måste borde ska skulle blir blev vara varit är var har hade haft gör gjorde gjort säger sa sägerna säger väl sådär sånt såna sådant hela själv själva samma annan andra annat mycket många mest mindre lite liten stora stor bra fint kul roligt trevligt tack tackar hej hallå godmorgon godnatt ja nej jo nä mm mmm haha hahaha hehe lol omg ok okej okej då typ va väl fan jävla jävlar fuck shit damn the a an and or but if then than this that those is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
-        excluded.update(part.strip().casefold() for part in custom.split(",") if part.strip())
-        cache_key = tuple(sorted(excluded))
-        cached = _leaderboard_cache["data"]
-        if cached and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS and cached.get("exclude_key") == cache_key:
-            data = dict(cached["payload"])
-            if lookup:
-                all_counts = cached["all_counts"]
-                count = all_counts.get(lookup, 0)
-                data["lookup"] = {"term": lookup, "count": count,
-                    "rank": cached["ranks"].get(lookup)}
-            else:
-                data["lookup"] = None
-            return jsonify(data)
-
-        token_pattern = re.compile(r"[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö0-9_-]*")
-        def terms_for(message):
-            tokens = [t.casefold() for t in token_pattern.findall(message or "")]
-            found = set()
-            for token in tokens:
-                if len(token) >= 3 and token not in excluded:
-                    found.add(token)
-            for size in (2, 3, 4):
-                for pos in range(len(tokens) - size + 1):
-                    phrase_tokens = tokens[pos:pos + size]
-                    if any(len(t) < 2 for t in phrase_tokens):
-                        continue
-                    phrase = " ".join(phrase_tokens)
-                    if phrase not in excluded and not all(t in excluded for t in phrase_tokens):
-                        found.add(phrase)
-            return found
+        excluded = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick mig dig sig min mitt mina din ditt vår vårt våra denna detta dessa någon några något ingen inget inga upp ner ut sedan redan väldigt ganska kanske måste borde blir blev vara varit gör gjorde gjort säger sa hela själv själva samma annan andra annat många mest lite liten stora stor bra fint tack hallå ja nej jo nä mm haha hehe lol omg okej fan jävla jävlar fuck shit the a an and or but if then than this that those is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
+        excluded.update(x.strip().casefold() for x in custom.split(",") if x.strip())
+        cache = _leaderboard_cache["data"]
+        if cache and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS and cache["exclude"] == sorted(excluded):
+            payload = dict(cache["payload"])
+            payload["lookup"] = cache["lookups"].get(lookup) if lookup else None
+            if lookup and payload["lookup"] is None:
+                payload["lookup"] = {"term": lookup, "count": 0, "rank": None}
+            return jsonify(payload)
 
         if not DATABASE_URL:
             raise RuntimeError("DATABASE_URL saknas")
+        stopwords = sorted(excluded)
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '90000ms'")
                 cur.execute("SELECT COUNT(*)::int AS n FROM videos")
                 video_count = cur.fetchone()["n"]
+                cur.execute("""
+                    WITH source AS MATERIALIZED (
+                      SELECT id, regexp_split_to_array(lower(message), '[^[:alnum:]åäö]+') AS words
+                      FROM comments
+                      WHERE message IS NOT NULL AND BTRIM(message) <> ''
+                    ),
+                    terms AS (
+                      SELECT s.id, n.n AS size,
+                             array_to_string(s.words[g.i:g.i+n.n-1], ' ') AS term,
+                             s.words[g.i:g.i+n.n-1] AS parts
+                      FROM source s
+                      CROSS JOIN LATERAL generate_series(1, 4) AS n(n)
+                      CROSS JOIN LATERAL generate_series(1, cardinality(s.words)-n.n+1) AS g(i)
+                    ),
+                    counts AS (
+                      SELECT term, COUNT(DISTINCT id)::bigint AS count
+                      FROM terms
+                      WHERE length(term) >= 3
+                        AND NOT (term = ANY(%s))
+                        AND (size > 1 OR length(term) >= 3)
+                        AND (size = 1 OR EXISTS (
+                          SELECT 1 FROM unnest(parts) p
+                          WHERE length(p) >= 3 AND NOT (p = ANY(%s))
+                        ))
+                      GROUP BY term
+                    ),
+                    ranked AS (
+                      SELECT term, count, ROW_NUMBER() OVER (ORDER BY count DESC, term ASC) AS rank
+                      FROM counts
+                    )
+                    SELECT term, count, rank FROM ranked
+                    ORDER BY rank
+                """, (stopwords, stopwords))
+                ranked = cur.fetchall()
 
-            # First pass: bounded frequent-term candidate discovery. This prevents
-            # millions of rare phrases from exhausting the web service's memory.
-            candidates = {}
-            capacity = 50000
-            with conn.cursor(name="leaderboard_candidates", row_factory=dict_row) as cur:
-                cur.execute("SELECT message FROM comments WHERE message IS NOT NULL AND BTRIM(message) <> ''")
-                while True:
-                    batch = cur.fetchmany(3000)
-                    if not batch:
-                        break
-                    for row in batch:
-                        for term in terms_for(row["message"]):
-                            if term in candidates:
-                                candidates[term] += 1
-                            elif len(candidates) < capacity:
-                                candidates[term] = 1
-                            else:
-                                # Misra-Gries decrement, bounded by candidate capacity.
-                                for key in list(candidates):
-                                    value = candidates[key] - 1
-                                    if value <= 0:
-                                        del candidates[key]
-                                    else:
-                                        candidates[key] = value
-
-            # Second pass: exact counts for candidates, plus the requested lookup term.
-            exact = {term: 0 for term in candidates}
-            if lookup:
-                exact.setdefault(lookup, 0)
-            with conn.cursor(name="leaderboard_exact", row_factory=dict_row) as cur:
-                cur.execute("SELECT message FROM comments WHERE message IS NOT NULL AND BTRIM(message) <> ''")
-                while True:
-                    batch = cur.fetchmany(3000)
-                    if not batch:
-                        break
-                    for row in batch:
-                        for term in terms_for(row["message"]):
-                            if term in exact:
-                                exact[term] += 1
-
-        ranked = sorted(((term, count) for term, count in exact.items() if term in candidates),
-                        key=lambda item: (-item[1], item[0]))
-        terms = [{"term": term, "count": count} for term, count in ranked[:10]]
-        ranks = {term: rank for rank, (term, _) in enumerate(ranked, 1)}
-        lookups = {}
-        for term, count in exact.items():
-            if term == lookup:
-                lookups[term] = {"term": term, "count": count, "rank": ranks.get(term)}
-        payload = {"videos": video_count, "terms": terms, "excluded_count": len(excluded)}
+        terms = [{"term": row["term"], "count": int(row["count"])} for row in ranked[:10]]
+        lookups = {row["term"]: {"term": row["term"], "count": int(row["count"]), "rank": int(row["rank"])}
+                   for row in ranked}
+        payload = {"videos": video_count, "terms": terms, "lookup": None}
         _leaderboard_cache.update({"created": time.time(), "data": {
-            "exclude_key": cache_key, "payload": payload,
-            "all_counts": exact, "ranks": ranks
+            "exclude": sorted(excluded), "payload": payload, "lookups": lookups
         }})
-        result = dict(payload)
-        result["lookup"] = lookups.get(lookup) if lookup else None
-        if lookup and result["lookup"] is None:
-            result["lookup"] = {"term": lookup, "count": 0, "rank": None}
-        return jsonify(result)
+        payload["lookup"] = lookups.get(lookup) if lookup else None
+        if lookup and payload["lookup"] is None:
+            payload["lookup"] = {"term": lookup, "count": 0, "rank": None}
+        return jsonify(payload)
     except Exception:
         app.logger.exception("Leaderboard failed")
         return jsonify({"error": "Kunde inte skapa topplistan"}), 500
