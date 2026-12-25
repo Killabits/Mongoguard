@@ -1730,7 +1730,7 @@ async function searchLeaderboardPhrase(){
   const button=document.getElementById('leaderLookupBtn');
   button.disabled=true;
   try{
-    const response=await fetch('/api/leaderboard/lookup?q='+encodeURIComponent(phrase));
+    const exclude=document.getElementById('leaderExclude').value.trim();const response=await fetch('/api/leaderboard/lookup?q='+encodeURIComponent(phrase)+'&exclude='+encodeURIComponent(exclude));
     const data=await response.json();
     if(!response.ok)throw new Error(data.error||'HTTP '+response.status);
     found.textContent=(data.rank?'#'+data.rank+' – ':'')+'“'+data.term+'”: '+Number(data.count).toLocaleString('sv-SE')+' kommentarer/meddelanden.';
