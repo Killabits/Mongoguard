@@ -815,6 +815,8 @@
   }
   .header-inner, .search-panel, main, .selection-bar-inner { max-width: 860px; }
   .brand { gap: 15px; margin-bottom: 20px; }
+  .brand-logo { width: 58px; height: 58px; flex: 0 0 58px; object-fit: contain; border-radius: 12px; display: block; }
+  @media (max-width: 480px) { .brand-logo { width: 48px; height: 48px; flex-basis: 48px; } }
   .mark { width: 44px; height: 44px; }
   .wordmark-main { font-family: var(--sans); font-size: 23px; letter-spacing: -.7px; }
   .wordmark-sub { font-size: 12px; letter-spacing: .2px; }
@@ -915,6 +917,7 @@
 <header>
   <div class="header-inner">
     <div class="brand">
+      <img class="brand-logo" src="{{ url_for('static', filename='img/mongoguard-logo.webp') }}" alt="" width="58" height="58" fetchpriority="high">
       <div>
         <span class="wordmark-main">MongoGuard</span>
         <span class="wordmark-sub">By Memehyllan</span>
