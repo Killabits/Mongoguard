@@ -164,6 +164,7 @@ ranked AS (
 SELECT term, count, rank
 FROM ranked
 ORDER BY rank
+LIMIT 10
 """
 
 @app.get("/api/leaderboard")
@@ -199,37 +200,17 @@ def leaderboard():
             raise RuntimeError("DATABASE_URL saknas")
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
-                cur.execute("SET LOCAL statement_timeout = '90000ms'")
+                cur.execute("SET LOCAL statement_timeout = '30000ms'")
                 cur.execute("SELECT COUNT(*)::int AS n FROM videos")
                 video_count = cur.fetchone()["n"]
                 cur.execute(_LEADERBOARD_SQL, (stopwords, stopwords))
                 ranked = cur.fetchall()
 
-        lookups = {
-            row["term"]: {
-                "term": row["term"],
-                "count": int(row["count"]),
-                "rank": int(row["rank"])
-            }
-            for row in ranked
-        }
         terms = [
             {"term": row["term"], "count": int(row["count"])}
-            for row in ranked[:10]
+            for row in ranked
         ]
-        lookup_result = lookups.get(normalized_lookup) if normalized_lookup else None
-        if normalized_lookup and lookup_result is None:
-            lookup_result = {"term": normalized_lookup, "count": 0, "rank": None}
-
-        payload = {"videos": video_count, "terms": terms, "lookup": lookup_result}
-        _leaderboard_cache.update({
-            "created": time.time(),
-            "data": {
-                "exclude": stopwords,
-                "payload": {"videos": video_count, "terms": terms, "lookup": None},
-                "lookups": lookups
-            }
-        })
+        payload = {"videos": video_count, "terms": terms, "lookup": None}
         return jsonify(payload)
     except Exception:
         app.logger.exception("Leaderboard failed")
