@@ -1493,38 +1493,6 @@ function renderEntry(r, index) {
   const time = r.offset_s !== null && r.offset_s !== undefined ? formatOffset(r.offset_s) : null;
   const date = formatUploadDate(r.upload_date);
   const color = r.channel ? colorForChannel(r.channel) : 'var(--accent)';
-  return `
-    <div class="entry" style="--entry-color: ${color};" data-index="${index}">
-      <div class="entry-top">
-        <span class="entry-left">
-          <label class="entry-select-wrap">
-            <input type="checkbox" class="entry-select" data-index="${index}" aria-label="Markera kommentar för export">
-          </label>
-          <span class="author">${escapeHtml(r.author || 'Okänd')}</span>
-        </span>
-        <span class="badge-group">
-          ${r.channel ? `<span class="channel-dot" style="--entry-color: ${color};"></span><span class="channel-name">${escapeHtml(displayName(r.channel))}</span>` : ''}
-          <span class="badge">${typeLabel}</span>
-        </span>
-      </div>
-      <div class="message">${highlightSearchTerms(r.message || '')}</div>
-      <div class="meta">
-        <a href="${escapeAttr(r.url || '#')}" target="_blank" rel="noopener">
-          ${time ? `<span class="video-time">${escapeHtml(time)}</span>` : ''}
-          ${r.video_title ? `<span class="video-title">${escapeHtml(r.video_title)}</span>` : ''}
-          ${date ? `<span class="video-date">${escapeHtml(date)}</span>` : ''}
-        </a>
-        <button type="button" class="entry-copy" data-copy-index="${index}" aria-label="Kopiera kommentar" title="Kopiera kommentar">Kopiera</button>
-      </div>
-    </div>
-  `;
-}
-
-function renderEntry(r, index) {
-  const typeLabel = r.comment_type === 'live_chat' ? 'Livechatt' : 'Kommentar';
-  const time = r.offset_s !== null && r.offset_s !== undefined ? formatOffset(r.offset_s) : null;
-  const date = formatUploadDate(r.upload_date);
-  const color = r.channel ? colorForChannel(r.channel) : 'var(--accent)';
   return '<div class="entry" style="--entry-color: ' + color + ';" data-index="' + index + '">' +
     '<div class="entry-top"><span class="entry-left">' +
     '<label class="entry-select-wrap"><input type="checkbox" class="entry-select" data-index="' + index + '" aria-label="Markera kommentar för export"></label>' +
@@ -1546,7 +1514,7 @@ function highlightSearchTerms(value) {
   if (!query) return escapeHtml(text);
   const terms = query.split(/\s+/).filter(term => term.length >= 2);
   if (!terms.length) return escapeHtml(text);
-  const escaped = terms.map(term => term.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&'));
+  const escaped = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\term.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')'));
   const pattern = new RegExp('(' + escaped.join('|') + ')', 'gi');
   return text.split(pattern).map(part => terms.some(term => part.toLowerCase() === term.toLowerCase())
     ? '<mark class="search-highlight">' + escapeHtml(part) + '</mark>'
