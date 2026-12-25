@@ -938,6 +938,7 @@
 </div>
 
 <main>
+  <div id="deletedHeading" class="leaderboard-heading" hidden><h2>Raderade kommentarer</h2><p>Kommentarer som saknats vid minst tre fullständiga kontroller. Originaltexten finns kvar i arkivet.</p></div>
   <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplistan (test)</h2><p id="leaderboardScope">Hela arkivet, alla videor och kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol><div class="leader-lookup"><label for="leaderLookup">Hitta placering för ett ord eller en fras</label><div class="leader-filter"><input id="leaderLookup" type="text" placeholder="t.ex. temu eller dag in dag ut"><button type="button" id="leaderLookupBtn">Sök</button></div><p id="leaderLookupResult" aria-live="polite"></p></div></section></div></section>
   <div id="status" aria-live="polite"></div>
   <div id="results" role="feed"></div>
@@ -1703,7 +1704,23 @@ document.getElementById('leaderApply').addEventListener('click',loadLeaderboard)
 document.getElementById('leaderLookupBtn').addEventListener('click',loadLeaderboard);
 document.getElementById('leaderLookup').addEventListener('keydown',function(event){if(event.key==='Enter')loadLeaderboard();});
 document.getElementById('leaderExclude').addEventListener('keydown',function(event){if(event.key==='Enter')loadLeaderboard();});
-document.querySelectorAll('.view-btn').forEach(function(button){button.addEventListener('click',function(){activeView=button.dataset.view;document.querySelectorAll('.view-btn').forEach(function(item){item.classList.toggle('active',item===button);});const ranking=activeView==='leaderboard';searchPanel.hidden=ranking;tabsWrap.hidden=ranking;typeFilterBox.hidden=ranking;leaderboardBox.hidden=!ranking;resultsBox.hidden=ranking;emptyBox.hidden=ranking;loadMoreBtn.hidden=ranking;statusBox.hidden=ranking;if(ranking){loadLeaderboard();}else{runSearch();}});});
+document.querySelectorAll('.view-btn').forEach(function(button){button.addEventListener('click',function(){
+  activeView=button.dataset.view;
+  document.querySelectorAll('.view-btn').forEach(function(item){item.classList.toggle('active',item===button);});
+  const ranking=activeView==='leaderboard';
+  const deleted=activeView==='deleted';
+  searchPanel.hidden=ranking||deleted;
+  tabsWrap.hidden=ranking||deleted;
+  typeFilterBox.hidden=ranking||deleted;
+  document.getElementById('deletedHeading').hidden=!deleted;
+  leaderboardBox.hidden=!ranking;
+  resultsBox.hidden=ranking;
+  emptyBox.hidden=ranking;
+  loadMoreBtn.hidden=ranking;
+  statusBox.hidden=ranking;
+  if(deleted){currentChannel='all';currentType='all';}
+  if(ranking){loadLeaderboard();}else{runSearch();}
+});});
 
 /* ---------- Init ---------- */
 emptyBox.style.display = 'block';
