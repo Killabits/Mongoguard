@@ -1693,11 +1693,11 @@ document.addEventListener('keydown', (e) => {
 
 
 async function loadLeaderboard(){
-  leaderUsers.innerHTML='<li>Laddar…</li>'; leaderTerms.innerHTML='<li>Laddar…</li>';
+  leaderTerms.innerHTML='<li>Laddar…</li>';
   try{const exclude=document.getElementById('leaderExclude').value.trim();const params=new URLSearchParams();if(exclude)params.set('exclude',exclude);const lookup=document.getElementById('leaderLookup').value.trim();if(lookup)params.set('lookup',lookup);const response=await fetch('/api/leaderboard?'+params.toString());if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();document.getElementById('leaderboardScope').textContent='Senaste '+data.videos+' videorna totalt över alla kanaler';
     const render=function(items,field){return items.length?items.map(function(item){return '<li><span>'+escapeHtml(item[field])+'</span><span class="leader-count">'+Number(item.count).toLocaleString('sv-SE')+'</span></li>';}).join(''):'<li>Inga data ännu</li>';};
-    leaderUsers.innerHTML=render(data.users,'author');leaderTerms.innerHTML=render(data.terms,'term');const found=document.getElementById('leaderLookupResult');if(data.lookup){found.textContent=data.lookup.rank?'#'+data.lookup.rank+' – '+data.lookup.term+': '+Number(data.lookup.count).toLocaleString('sv-SE')+' förekomster':'Ingen träff för “'+data.lookup.term+'” i urvalet.';}else{found.textContent='';}
-  }catch(error){leaderUsers.innerHTML='<li>Kunde inte ladda topplistan</li>';leaderTerms.innerHTML='<li>Försök igen senare</li>';}
+    leaderTerms.innerHTML=render(data.terms,'term');const found=document.getElementById('leaderLookupResult');if(data.lookup){found.textContent=data.lookup.rank?'#'+data.lookup.rank+' – '+data.lookup.term+': '+Number(data.lookup.count).toLocaleString('sv-SE')+' förekomster':'Ingen träff för “'+data.lookup.term+'” i urvalet.';}else{found.textContent='';}
+  }catch(error){leaderTerms.innerHTML='<li>Försök igen senare</li>';}
 }
 document.getElementById('leaderApply').addEventListener('click',loadLeaderboard);
 document.getElementById('leaderLookupBtn').addEventListener('click',loadLeaderboard);
