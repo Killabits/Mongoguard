@@ -237,14 +237,14 @@ def search():
     try:
         total=rows(f"""SELECT COUNT(*)::bigint AS n FROM comments c
           JOIN videos v ON v.video_id=c.video_id WHERE {clause}""",tuple(params))[0]["n"]
-        data=rows(f"""SELECT c.id,c.author,c.message,c.offset_ms,c.comment_type,
+        sort_dir = "DESC" if sort == "newest" else "ASC"\n        data=rows(f"""SELECT c.id,c.author,c.message,c.offset_ms,c.comment_type,
           v.title,v.upload_date,v.channel,v.video_id,c.comment_created_at,
           cv.missing_scan_count,cv.first_missing_at,cv.last_missing_at,
           EXISTS (SELECT 1 FROM comment_visibility cv2 WHERE cv2.comment_id=c.id AND cv2.missing_scan_count>=3) AS is_deleted
           FROM comments c
           JOIN videos v ON v.video_id=c.video_id
           LEFT JOIN comment_visibility cv ON cv.comment_id=c.id WHERE {clause}
-          ORDER BY CASE WHEN c.comment_created_at IS NULL THEN 1 ELSE 0 END ASC,\n          c.comment_created_at ${"DESC" if sort=="newest" else "ASC"} NULLS LAST,\n          v.upload_date ${"DESC" if sort=="newest" else "ASC"} NULLS LAST,c.id ${"DESC" if sort=="newest" else "ASC"}
+          ORDER BY CASE WHEN c.comment_created_at IS NULL THEN 1 ELSE 0 END ASC,\n          c.comment_created_at {sort_dir} NULLS LAST,\n          v.upload_date ${"DESC" if sort=="newest" else "ASC"} NULLS LAST,c.id ${"DESC" if sort=="newest" else "ASC"}
           LIMIT %s OFFSET %s""",tuple(params+[limit,offset]))
         result=[]
         for r in data:
