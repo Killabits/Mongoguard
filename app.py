@@ -114,82 +114,69 @@ at by as it you we they he she them his her our your not no yes have has had do 
 """.split())
 
 _LEADERBOARD_SQL = """
-WITH tokenized AS (
-  SELECT c.id, array_agg(lower(t.token) ORDER BY t.ord) AS tokens
+WITH terms AS (
+  SELECT DISTINCT c.id, lower(t.token) AS term
   FROM comments c
   CROSS JOIN LATERAL regexp_split_to_table(
     c.message, '[^[:alnum:]åäö]+'
-  ) WITH ORDINALITY AS t(token, ord)
+  ) AS t(token)
   WHERE t.token <> ''
-  GROUP BY c.id
-),
-terms AS (
-  SELECT DISTINCT tok.id, tok.tokens[g.i] AS term
-  FROM tokenized tok
-  CROSS JOIN LATERAL generate_subscripts(tok.tokens, 1) AS g(i)
-  WHERE length(tok.tokens[g.i]) >= 3
-    AND tok.tokens[g.i] <> ALL(%s)
+    AND length(t.token) >= 3
+    AND lower(t.token) <> ALL(%s)
 ),
 counts AS (
   SELECT term, COUNT(*)::bigint AS count
   FROM terms
   GROUP BY term
-),
-ranked AS (
-  SELECT term, count,
-    ROW_NUMBER() OVER (ORDER BY count DESC, term ASC) AS rank
-  FROM counts
 )
-SELECT term, count, rank
-FROM ranked
-ORDER BY rank
+SELECT term, count
+FROM counts
+ORDER BY count DESC, term ASC
 LIMIT 10
 """
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    import re
     import time
-
     try:
         now = time.time()
-        lookup = request.args.get("lookup", "").strip().casefold()
-        normalized_lookup = " ".join(re.findall(r"[\wåäö]+", lookup, flags=re.UNICODE))
-        custom = request.args.get("exclude", "")
         excluded = set(_LEADERBOARD_STOPWORDS)
-        excluded.update(x.strip().casefold() for x in custom.split(",") if x.strip())
+        excluded.update(
+            x.strip().casefold()
+            for x in request.args.get("exclude", "").split(",")
+            if x.strip()
+        )
         stopwords = sorted(excluded)
 
-        cache = _leaderboard_cache["data"]
-        cache_valid = (
-            cache
+        cached = _leaderboard_cache["data"]
+        if (
+            cached
             and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS
-            and cache["exclude"] == stopwords
-        )
-        if cache_valid:
-            payload = dict(cache["payload"])
-            payload["lookup"] = None
-            if normalized_lookup:
-                payload["lookup"] = cache["lookups"].get(normalized_lookup)
-                if payload["lookup"] is None:
-                    payload["lookup"] = {"term": normalized_lookup, "count": 0, "rank": None}
-            return jsonify(payload)
+            and cached["exclude"] == stopwords
+        ):
+            return jsonify(cached["payload"])
 
         if not DATABASE_URL:
             raise RuntimeError("DATABASE_URL saknas")
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
-                cur.execute("SET LOCAL statement_timeout = '30000ms'")
+                cur.execute("SET LOCAL statement_timeout = '120000ms'")
                 cur.execute("SELECT COUNT(*)::int AS n FROM videos")
                 video_count = cur.fetchone()["n"]
-                cur.execute(_LEADERBOARD_SQL, (stopwords, stopwords))
+                cur.execute(_LEADERBOARD_SQL, (stopwords,))
                 ranked = cur.fetchall()
 
-        terms = [
-            {"term": row["term"], "count": int(row["count"])}
-            for row in ranked
-        ]
-        payload = {"videos": video_count, "terms": terms, "lookup": None}
+        payload = {
+            "videos": video_count,
+            "terms": [
+                {"term": row["term"], "count": int(row["count"])}
+                for row in ranked
+            ],
+        }
+        _leaderboard_cache.update({
+            "created": time.time(),
+            "data": {"exclude": stopwords, "payload": payload},
+        })
         return jsonify(payload)
     except Exception:
         app.logger.exception("Leaderboard failed")
