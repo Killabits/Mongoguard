@@ -92,65 +92,71 @@ def authors():
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    """Rank words and phrases by number of archived comments containing them."""
+    """Rank terms by unique archived messages, excluding the ten newest videos."""
     try:
-        # Exclude the ten newest videos from the analysis; use the full remaining archive.
-        messages = rows("""WITH excluded_videos AS (
-          SELECT video_id FROM videos
-          ORDER BY upload_date DESC NULLS LAST, video_id DESC
-          LIMIT 10
-        )
-        SELECT c.id, c.message
-        FROM comments c
-        JOIN videos v ON v.video_id = c.video_id
-        WHERE NOT EXISTS (
-          SELECT 1 FROM excluded_videos e WHERE e.video_id = c.video_id
-        )
-        AND c.message IS NOT NULL AND BTRIM(c.message) <> ''""")
         import re
         default_stop = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick man mig dig sig min mitt mina din ditt dina vår vårt våra era ert deras denna detta dessa sådant sådana någon några något ingen inget inga härifrån därifrån upp ner ut in då nu sedan redan också väl nog ju väl bara väl typ alltså asså ba liksom typiskt väldigt ganska kanske måste borde ska skulle blir blev vara varit är var har hade haft gör gjorde gjort säger sa sägerna säger väl sådär sånt såna sådant hela själv själva samma annan andra annat mycket många mest mindre lite liten stora stor bra fint kul roligt trevligt tack tackar hej hallå godmorgon godnatt ja nej jo nä mm mmm haha hahaha hehe lol omg ok okej okej då typ va väl fan jävla jävlar fuck shit damn the a an and or but if then than this that those these is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
         custom = request.args.get("exclude", "")
         excluded = default_stop | {part.strip().casefold() for part in custom.split(",") if part.strip()}
+        token_pattern = re.compile(r"[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö0-9_-]*")
         counts = {}
-        for row in messages:
-            tokens = [t.casefold() for t in re.findall(r"[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö0-9_-]*", row["message"] or "")]
-            # Count each term at most once per comment, regardless of repetitions.
-            terms_in_comment = set()
-            for token in tokens:
-                if len(token) >= 3 and token not in excluded:
-                    terms_in_comment.add(token)
-            # Include 2-4 word phrases, retaining stopwords inside useful expressions.
-            for size in (2, 3, 4):
-                for i in range(len(tokens) - size + 1):
-                    phrase_tokens = tokens[i:i + size]
-                    if any(len(t) < 2 for t in phrase_tokens):
-                        continue
-                    phrase = " ".join(phrase_tokens)
-                    if phrase not in excluded and not all(t in excluded for t in phrase_tokens):
-                        terms_in_comment.add(phrase)
-            for term in terms_in_comment:
-                counts[term] = counts.get(term, 0) + 1
+        video_count = 0
+        if not DATABASE_URL:
+            raise RuntimeError("DATABASE_URL saknas")
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
+            # Exclude the ten newest videos, then stream remaining messages in batches
+            # to avoid loading the complete archive into memory.
+            with conn.cursor() as cur:
+                cur.execute("""WITH excluded_videos AS (
+                  SELECT video_id FROM videos
+                  ORDER BY upload_date DESC NULLS LAST, video_id DESC LIMIT 10
+                )
+                SELECT COUNT(*)::int AS n FROM videos v
+                WHERE NOT EXISTS (SELECT 1 FROM excluded_videos e WHERE e.video_id=v.video_id)""")
+                video_count = cur.fetchone()["n"]
+            with conn.cursor(name="leaderboard_message_scan", row_factory=dict_row) as cur:
+                cur.execute("""WITH excluded_videos AS (
+                  SELECT video_id FROM videos
+                  ORDER BY upload_date DESC NULLS LAST, video_id DESC LIMIT 10
+                )
+                SELECT c.message
+                FROM comments c
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM excluded_videos e WHERE e.video_id = c.video_id
+                )
+                AND c.message IS NOT NULL AND BTRIM(c.message) <> ''""")
+                while True:
+                    batch = cur.fetchmany(2000)
+                    if not batch:
+                        break
+                    for row in batch:
+                        tokens = [t.casefold() for t in token_pattern.findall(row["message"] or "")]
+                        terms_in_message = set()
+                        for token in tokens:
+                            if len(token) >= 3 and token not in excluded:
+                                terms_in_message.add(token)
+                        for size in (2, 3, 4):
+                            for pos in range(len(tokens) - size + 1):
+                                phrase_tokens = tokens[pos:pos + size]
+                                if any(len(t) < 2 for t in phrase_tokens):
+                                    continue
+                                phrase = " ".join(phrase_tokens)
+                                if phrase not in excluded and not all(t in excluded for t in phrase_tokens):
+                                    terms_in_message.add(phrase)
+                        for term in terms_in_message:
+                            counts[term] = counts.get(term, 0) + 1
         ranked_terms = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-        terms = ranked_terms[:10]
         lookup = request.args.get("lookup", "").strip().casefold()
         lookup_result = None
         if lookup:
-            for rank, (term, count) in enumerate(ranked_terms, start=1):
-                if term == lookup:
-                    lookup_result = {"term":term,"count":count,"rank":rank}
-                    break
-            if lookup_result is None:
+            try:
+                lookup_result = {"term":lookup,"count":counts.get(lookup,0),
+                    "rank":next((rank for rank,(term,_) in enumerate(ranked_terms,1) if term==lookup),None)}
+            except Exception:
                 lookup_result = {"term":lookup,"count":0,"rank":None}
-        video_count = rows("""WITH excluded_videos AS (
-          SELECT video_id FROM videos
-          ORDER BY upload_date DESC NULLS LAST, video_id DESC LIMIT 10
-        )
-        SELECT COUNT(*)::int AS n FROM videos v
-        WHERE NOT EXISTS (SELECT 1 FROM excluded_videos e WHERE e.video_id=v.video_id)""")[0]["n"]
         return jsonify({"videos":video_count,
-          "terms":[{"term":term,"count":count} for term,count in terms],
-          "lookup":lookup_result,
-          "excluded_count":len(excluded)})
+          "terms":[{"term":term,"count":count} for term,count in ranked_terms[:10]],
+          "lookup":lookup_result,"excluded_count":len(excluded)})
     except Exception:
         app.logger.exception("Leaderboard failed")
         return jsonify({"error":"Kunde inte skapa topplistan"}),500
