@@ -110,9 +110,10 @@ def leaderboard():
         if cached and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS and cached.get("exclude_key") == cache_key:
             data = dict(cached["payload"])
             if lookup:
-                data["lookup"] = cached["lookups"].get(lookup)
-                if data["lookup"] is None:
-                    data["lookup"] = {"term": lookup, "count": 0, "rank": None}
+                all_counts = cached["all_counts"]
+                count = all_counts.get(lookup, 0)
+                data["lookup"] = {"term": lookup, "count": count,
+                    "rank": cached["ranks"].get(lookup)}
             else:
                 data["lookup"] = None
             return jsonify(data)
@@ -191,7 +192,8 @@ def leaderboard():
                 lookups[term] = {"term": term, "count": count, "rank": ranks.get(term)}
         payload = {"videos": video_count, "terms": terms, "excluded_count": len(excluded)}
         _leaderboard_cache.update({"created": time.time(), "data": {
-            "exclude_key": cache_key, "payload": payload, "lookups": lookups
+            "exclude_key": cache_key, "payload": payload,
+            "all_counts": exact, "ranks": ranks
         }})
         result = dict(payload)
         result["lookup"] = lookups.get(lookup) if lookup else None
