@@ -1465,7 +1465,7 @@ function formatUploadDate(value) {
   if (!value) return '';
   const raw = String(value).trim();
   // Database upload_date is normally YYYY-MM-DD; parse explicitly to avoid timezone shifts.
-  const match = raw.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (match) return `${match[3]}.${match[2]}.${match[1]}`;
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) return '';
