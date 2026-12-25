@@ -195,6 +195,27 @@ def leaderboard():
         app.logger.exception("Leaderboard failed")
         return jsonify({"error": "Kunde inte skapa topplistan"}), 500
 
+@app.get("/api/leaderboard/lookup")
+def leaderboard_lookup():
+    phrase = request.args.get("q", "").strip()
+    if not phrase:
+        return jsonify({"term": "", "count": 0})
+    try:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '30000ms'")
+                cur.execute("""
+                    SELECT COUNT(*)::bigint AS count
+                    FROM comments
+                    WHERE search_document @@ phraseto_tsquery('simple', %s)
+                """, (phrase,))
+                count = int(cur.fetchone()["count"])
+        return jsonify({"term": phrase, "count": count})
+    except Exception:
+        app.logger.exception("Leaderboard phrase lookup failed")
+        return jsonify({"error": "Kunde inte söka efter frasen"}), 500
+
+
 @app.get("/api/search")
 def search():
     author=request.args.get("author","").strip()
