@@ -888,6 +888,8 @@
 
 
 .view-nav{display:flex;gap:22px;border-bottom:1px solid var(--border);margin:0 0 8px;padding:0 2px}.view-btn{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:500 14px var(--sans);padding:11px 2px;white-space:nowrap;cursor:pointer}.view-btn.active{color:var(--text);border-bottom-color:var(--accent);font-weight:600}.badge-live{color:#c4b5fd;background:rgba(139,92,246,.16)}.badge-deleted{color:#fda4af;background:rgba(190,35,65,.2)}.leaderboard-heading{margin:8px 0 20px}.leaderboard-heading h2{font-size:22px;margin:0 0 4px}.leaderboard-heading p{color:var(--muted);font-size:13px;margin:0}.leaderboard-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.leaderboard-panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px}.leaderboard-panel h3{font-size:15px;margin:0 0 16px}.leader-list{margin:0;padding:0;list-style:none;counter-reset:rank}.leader-list li{counter-increment:rank;display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--border);font-size:14px}.leader-list li:before{content:counter(rank);color:var(--muted);font:12px var(--mono)}.leader-count{color:var(--muted);font:12px var(--mono)}@media(max-width:600px){.leaderboard-grid{grid-template-columns:1fr}}
+
+.leader-help{font-size:12px;line-height:1.5;color:var(--muted);margin:-7px 0 12px}.leader-filter{display:flex;gap:8px;margin-bottom:12px}.leader-filter input{min-width:0;flex:1;background:var(--input, #0b1423);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font:inherit;font-size:13px}.leader-filter button{border:1px solid var(--border);background:var(--panel-2, #1a2940);color:var(--text);border-radius:8px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}.leader-filter button:active{transform:translateY(1px)}
 </style>
 </head>
 <body>
@@ -933,7 +935,7 @@
 </div>
 
 <main>
-  <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplista</h2><p id="leaderboardScope">Senaste 10 videorna totalt över alla kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest aktiva användare</h3><ol id="leaderUsers" class="leader-list"></ol></section><section class="leaderboard-panel"><h3>Mest återkommande ord</h3><ol id="leaderTerms" class="leader-list"></ol></section></div></section>
+  <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplista</h2><p id="leaderboardScope">Senaste 10 videorna totalt över alla kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest aktiva användare</h3><ol id="leaderUsers" class="leader-list"></ol></section><section class="leaderboard-panel"><h3>Mest återkommande ord och fraser</h3><p class="leader-help">Vanliga småord filtreras automatiskt. Lägg till fler ord att ignorera, separerade med kommatecken.</p><div class="leader-filter"><input id="leaderExclude" type="text" placeholder="t.ex. hej, man, bra" aria-label="Ord att ignorera"><button type="button" id="leaderApply">Uppdatera</button></div><ol id="leaderTerms" class="leader-list"></ol></section></div></section>
   <div id="status" aria-live="polite"></div>
   <div id="results" role="feed"></div>
   <div id="empty">
@@ -1689,11 +1691,13 @@ document.addEventListener('keydown', (e) => {
 
 async function loadLeaderboard(){
   leaderUsers.innerHTML='<li>Laddar…</li>'; leaderTerms.innerHTML='<li>Laddar…</li>';
-  try{const response=await fetch('/api/leaderboard');if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();document.getElementById('leaderboardScope').textContent='Senaste '+data.videos+' videorna totalt över alla kanaler';
+  try{const exclude=document.getElementById('leaderExclude').value.trim();const params=new URLSearchParams();if(exclude)params.set('exclude',exclude);const response=await fetch('/api/leaderboard?'+params.toString());if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();document.getElementById('leaderboardScope').textContent='Senaste '+data.videos+' videorna totalt över alla kanaler';
     const render=function(items,field){return items.length?items.map(function(item){return '<li><span>'+escapeHtml(item[field])+'</span><span class="leader-count">'+Number(item.count).toLocaleString('sv-SE')+'</span></li>';}).join(''):'<li>Inga data ännu</li>';};
     leaderUsers.innerHTML=render(data.users,'author');leaderTerms.innerHTML=render(data.terms,'term');
   }catch(error){leaderUsers.innerHTML='<li>Kunde inte ladda topplistan</li>';leaderTerms.innerHTML='<li>Försök igen senare</li>';}
 }
+document.getElementById('leaderApply').addEventListener('click',loadLeaderboard);
+document.getElementById('leaderExclude').addEventListener('keydown',function(event){if(event.key==='Enter')loadLeaderboard();});
 document.querySelectorAll('.view-btn').forEach(function(button){button.addEventListener('click',function(){activeView=button.dataset.view;document.querySelectorAll('.view-btn').forEach(function(item){item.classList.toggle('active',item===button);});const ranking=activeView==='leaderboard';searchPanel.hidden=ranking;tabsWrap.hidden=ranking;typeFilterBox.hidden=ranking;leaderboardBox.hidden=!ranking;resultsBox.hidden=ranking;emptyBox.hidden=ranking;loadMoreBtn.hidden=ranking;statusBox.hidden=ranking;if(ranking){loadLeaderboard();}else{runSearch();}});});
 
 /* ---------- Init ---------- */
