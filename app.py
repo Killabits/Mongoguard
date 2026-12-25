@@ -126,7 +126,7 @@ def search():
     if status not in {"all","deleted"}: status="all"
     limit=as_int(request.args.get("limit"),50,200)
     offset=as_int(request.args.get("offset"),0)
-    if not author and not q: return jsonify({"results":[],"total":0})
+    if not author and not q and status!="deleted": return jsonify({"results":[],"total":0})
     where=[]; params=[]
     if q: where.append("c.search_document @@ plainto_tsquery('simple',%s)"); params.append(q)
     if author: where.append("c.author ILIKE %s"); params.append(f"%{author}%")
