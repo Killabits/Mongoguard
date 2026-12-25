@@ -237,9 +237,11 @@ def search():
           JOIN videos v ON v.video_id=c.video_id WHERE {clause}""",tuple(params))[0]["n"]
         data=rows(f"""SELECT c.id,c.author,c.message,c.offset_ms,c.comment_type,
           v.title,v.upload_date,v.channel,v.video_id,
-          EXISTS (SELECT 1 FROM comment_visibility cv WHERE cv.comment_id=c.id AND cv.missing_scan_count>=3) AS is_deleted
+          cv.missing_scan_count,cv.first_missing_at,cv.last_missing_at,
+          EXISTS (SELECT 1 FROM comment_visibility cv2 WHERE cv2.comment_id=c.id AND cv2.missing_scan_count>=3) AS is_deleted
           FROM comments c
-          JOIN videos v ON v.video_id=c.video_id WHERE {clause}
+          JOIN videos v ON v.video_id=c.video_id
+          LEFT JOIN comment_visibility cv ON cv.comment_id=c.id WHERE {clause}
           ORDER BY v.upload_date DESC NULLS LAST,c.offset_ms ASC NULLS LAST,c.id DESC
           LIMIT %s OFFSET %s""",tuple(params+[limit,offset]))
         result=[]
@@ -250,7 +252,10 @@ def search():
             result.append({"author":r["author"],"message":r["message"],
               "video_title":r["title"],"upload_date":r["upload_date"],
               "comment_type":r["comment_type"],"channel":r["channel"],
-              "url":url,"offset_s":sec,"is_deleted":bool(r["is_deleted"])})
+              "url":url,"offset_s":sec,"is_deleted":bool(r["is_deleted"]),
+              "missing_scan_count":r["missing_scan_count"],
+              "first_missing_at":r["first_missing_at"].isoformat() if r["first_missing_at"] else None,
+              "last_missing_at":r["last_missing_at"].isoformat() if r["last_missing_at"] else None})
         return jsonify({"results":result,"total":total})
     except Exception:
         app.logger.exception("Search failed")
