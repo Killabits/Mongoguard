@@ -178,17 +178,17 @@ def init_db(conn):
     conn.commit()
 
 
-def record_comment_visibility(conn, video_id, comments, expected_count):
-    """Only count absences when yt-dlp returned the exact advertised comment count."""
+def record_comment_visibility(conn, video_id, raw_comments, expected_count):
+    """Only count absences when the raw yt-dlp export matches YouTube's advertised count."""
     if expected_count is None:
         return False
     try:
         expected = int(expected_count)
     except (TypeError, ValueError):
         return False
-    if expected < 0 or len(comments) != expected:
+    if expected < 0 or len(raw_comments) != expected:
         return False
-    present = sorted({str(item.get("source_id") or item.get("comment_id") or item.get("id") or "").strip() for item in comments} - {""})
+    present = sorted({str(item.get("id") or item.get("comment_id") or item.get("source_id") or "").strip() for item in raw_comments if isinstance(item, dict)} - {""})
     conn.execute("""UPDATE comment_visibility cv SET missing_scan_count=0, first_missing_at=NULL, last_missing_at=NULL, updated_at=now() FROM comments c WHERE cv.comment_id=c.id AND c.video_id=%s AND c.comment_type='comment' AND c.source_comment_id=ANY(%s)""", (video_id,present))
     conn.execute("""INSERT INTO comment_visibility(comment_id,missing_scan_count,first_missing_at,last_missing_at) SELECT c.id,1,now(),now() FROM comments c WHERE c.video_id=%s AND c.comment_type='comment' AND c.source_comment_id IS NOT NULL AND NOT (c.source_comment_id=ANY(%s)) ON CONFLICT(comment_id) DO UPDATE SET missing_scan_count=comment_visibility.missing_scan_count+1, first_missing_at=COALESCE(comment_visibility.first_missing_at,now()), last_missing_at=now(), updated_at=now()""", (video_id,present))
     return True
@@ -288,8 +288,9 @@ def main():
                             save_cursor(conn, channel, video_id)
                             conn.commit()
                             continue
+                        raw_comments = [item for item in (info.get("comments") or []) if isinstance(item, dict)]
                         comments = []
-                        for item in info.get("comments") or []:
+                        for item in raw_comments:
                             if not isinstance(item, dict):
                                 continue
                             message = clean_message(item.get("text"))
@@ -309,7 +310,7 @@ def main():
                           (video_id,info.get("title") or video_id,date,bool(comments),bool(chat),video_url,channel))
                         c = insert_rows(conn,video_id,"comment",comments)
                         l = insert_rows(conn,video_id,"live_chat",chat)
-                        visibility_checked = record_comment_visibility(conn, video_id, comments, info.get("comment_count"))
+                        visibility_checked = record_comment_visibility(conn, video_id, raw_comments, info.get("comment_count"))
                         if c:
                             conn.execute("UPDATE videos SET had_comments=true WHERE video_id=%s",(video_id,))
                         if l:
