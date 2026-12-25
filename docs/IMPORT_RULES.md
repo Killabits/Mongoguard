@@ -6,7 +6,7 @@ The importer in `scripts/auto_update_banjo.py` is an append-only importer. It ha
 - Channels: MotVikten, ANJO1, CarlFredrikAlexanderRask.
 - Discover all entries from both `/videos` and `/streams`; do not cap discovery to the latest 100 uploads.
 - Only import videos with upload date 2024-01-01 or later.
-- Each run processes newly discovered videos and a rotating batch of existing videos. The default batch is 40 existing videos per channel; configure with `MONGOGUARD_RESCAN_BATCH`.
+- Every run prioritizes the two newest already-archived videos per channel, so those six videos are checked on each scheduled run. It also processes up to `MONGOGUARD_RESCAN_BATCH` older videos per channel in a rotating batch, plus newly discovered uploads (up to that batch size). The production workflow sets `MONGOGUARD_RESCAN_BATCH=2`.
 - yt-dlp retrieves regular comments and requests available `live_chat` replay subtitles. A replay is only available when YouTube exposes it.
 
 ## Permanent archive behavior
@@ -34,7 +34,7 @@ The importer in `scripts/auto_update_banjo.py` is an append-only importer. It ha
 
 ## Known limitations / deployment status
 - The importer is not connected to a scheduler, manual update button, hosted database, or production service.
-- A video is re-scanned over time, not necessarily every run. With 40 videos per channel per run, a full pass over a large archive takes multiple runs.
+- The two newest archived videos per channel are re-scanned on every run. Older videos are re-scanned in rotating batches; with the production batch size of 2 and a 15-minute schedule, the older archive is covered progressively over multiple runs.
 - YouTube may not expose all comments, replies, or live-chat replays. Content deleted before MongoGuard first archives it cannot be recovered.
 - Do not commit `banjo.db`, raw exports, cookies, or credentials.
 - No production import has been started.
