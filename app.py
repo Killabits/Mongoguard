@@ -15,7 +15,7 @@ def rows(sql, params=()):
     with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
         with conn.cursor() as cur:
             cur.execute(sql, params)
-            return cur.fetchall()
+            return cur.fetchall() if cur.description else []
 
 def as_int(value, default, maximum=None):
     try:
