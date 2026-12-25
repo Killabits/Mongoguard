@@ -92,7 +92,7 @@ def authors():
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    """Rank terms by unique archived messages, excluding the ten newest videos."""
+    """Rank terms by unique messages across the complete archive."""
     try:
         import re
         default_stop = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick man mig dig sig min mitt mina din ditt dina vår vårt våra era ert deras denna detta dessa sådant sådana någon några något ingen inget inga härifrån därifrån upp ner ut in då nu sedan redan också väl nog ju väl bara väl typ alltså asså ba liksom typiskt väldigt ganska kanske måste borde ska skulle blir blev vara varit är var har hade haft gör gjorde gjort säger sa sägerna säger väl sådär sånt såna sådant hela själv själva samma annan andra annat mycket många mest mindre lite liten stora stor bra fint kul roligt trevligt tack tackar hej hallå godmorgon godnatt ja nej jo nä mm mmm haha hahaha hehe lol omg ok okej okej då typ va väl fan jävla jävlar fuck shit damn the a an and or but if then than this that those these is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
@@ -104,27 +104,14 @@ def leaderboard():
         if not DATABASE_URL:
             raise RuntimeError("DATABASE_URL saknas")
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
-            # Exclude the ten newest videos, then stream remaining messages in batches
-            # to avoid loading the complete archive into memory.
+            # Scan the complete archive in batches to keep memory usage bounded.
             with conn.cursor() as cur:
-                cur.execute("""WITH excluded_videos AS (
-                  SELECT video_id FROM videos
-                  ORDER BY upload_date DESC NULLS LAST, video_id DESC LIMIT 10
-                )
-                SELECT COUNT(*)::int AS n FROM videos v
-                WHERE NOT EXISTS (SELECT 1 FROM excluded_videos e WHERE e.video_id=v.video_id)""")
+                cur.execute("SELECT COUNT(*)::int AS n FROM videos")
                 video_count = cur.fetchone()["n"]
             with conn.cursor(name="leaderboard_message_scan", row_factory=dict_row) as cur:
-                cur.execute("""WITH excluded_videos AS (
-                  SELECT video_id FROM videos
-                  ORDER BY upload_date DESC NULLS LAST, video_id DESC LIMIT 10
-                )
-                SELECT c.message
+                cur.execute("""SELECT c.message
                 FROM comments c
-                WHERE NOT EXISTS (
-                  SELECT 1 FROM excluded_videos e WHERE e.video_id = c.video_id
-                )
-                AND c.message IS NOT NULL AND BTRIM(c.message) <> ''""")
+                WHERE c.message IS NOT NULL AND BTRIM(c.message) <> ''""")
                 while True:
                     batch = cur.fetchmany(2000)
                     if not batch:
