@@ -131,10 +131,7 @@ def leaderboard():
                             cur.execute("""
                                 SELECT COUNT(*)::bigint AS count
                                 FROM comments
-                                WHERE strpos(
-                                  ' ' || regexp_replace(lower(coalesce(message, '')), '[^[:alnum:]åäö]+', ' ', 'g') || ' ',
-                                  ' ' || %s || ' '
-                                ) > 0
+                                WHERE search_document @@ phraseto_tsquery('simple', %s)
                             """, (normalized_lookup,))
                             count = int(cur.fetchone()["count"])
                     payload["lookup"] = {"term": normalized_lookup, "count": count, "rank": None}
@@ -184,10 +181,7 @@ def leaderboard():
                         cur.execute("""
                             SELECT COUNT(*)::bigint AS count
                             FROM comments
-                            WHERE strpos(
-                              ' ' || regexp_replace(lower(coalesce(message, '')), '[^[:alnum:]åäö]+', ' ', 'g') || ' ',
-                              ' ' || %s || ' '
-                            ) > 0
+                            WHERE search_document @@ phraseto_tsquery('simple', %s)
                         """, (normalized_lookup,))
                         lookup_result = {"term": normalized_lookup, "count": int(cur.fetchone()["count"]), "rank": None}
 
