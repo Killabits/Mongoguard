@@ -124,32 +124,11 @@ WITH tokenized AS (
   GROUP BY c.id
 ),
 terms AS (
-  SELECT DISTINCT tok.id, generated.term
+  SELECT DISTINCT tok.id, tok.tokens[g.i] AS term
   FROM tokenized tok
-  CROSS JOIN LATERAL (
-    SELECT tok.tokens[i] AS term
-      FROM generate_series(1, cardinality(tok.tokens)) AS g(i)
-    UNION ALL
-    SELECT array_to_string(tok.tokens[i:i+1], ' ')
-      FROM generate_series(1, cardinality(tok.tokens)-1) AS g(i)
-    UNION ALL
-    SELECT array_to_string(tok.tokens[i:i+2], ' ')
-      FROM generate_series(1, cardinality(tok.tokens)-2) AS g(i)
-    UNION ALL
-    SELECT array_to_string(tok.tokens[i:i+3], ' ')
-      FROM generate_series(1, cardinality(tok.tokens)-3) AS g(i)
-  ) AS generated
-  WHERE
-    (position(' ' IN generated.term) = 0
-      AND length(generated.term) >= 3
-      AND generated.term <> ALL(%s))
-    OR
-    (position(' ' IN generated.term) > 0
-      AND EXISTS (
-        SELECT 1
-        FROM unnest(string_to_array(generated.term, ' ')) AS part
-        WHERE length(part) >= 3 AND part <> ALL(%s)
-      ))
+  CROSS JOIN LATERAL generate_subscripts(tok.tokens, 1) AS g(i)
+  WHERE length(tok.tokens[g.i]) >= 3
+    AND tok.tokens[g.i] <> ALL(%s)
 ),
 counts AS (
   SELECT term, COUNT(*)::bigint AS count
