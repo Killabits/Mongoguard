@@ -909,6 +909,7 @@
         <span class="wordmark-sub">Kommentararkiv &amp; livechatt</span>
       </div>
     </div>
+    <nav class="view-nav" aria-label="Vyer"><button type="button" class="view-btn active" data-view="search">Sök</button><button type="button" class="view-btn" data-view="deleted">Raderade kommentarer</button><button type="button" class="view-btn" data-view="leaderboard">Topplista</button></nav>
     <div class="tabs-wrap" id="tabsWrap">
       <div class="tabs" id="tabs" role="tablist" aria-label="Kanaler">
         <div class="tab active" data-channel="all" style="--tab-color: var(--accent);" role="tab" aria-selected="true" tabindex="0">Alla</div>
@@ -1704,6 +1705,16 @@ document.addEventListener('keydown', (e) => {
     selectAllBtn.click();
   }
 });
+
+
+async function loadLeaderboard(){
+  leaderUsers.innerHTML='<li>Laddar…</li>'; leaderTerms.innerHTML='<li>Laddar…</li>';
+  try{const response=await fetch('/api/leaderboard');if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();document.getElementById('leaderboardScope').textContent='Senaste '+data.videos+' videorna totalt över alla kanaler';
+    const render=function(items,field){return items.length?items.map(function(item){return '<li><span>'+escapeHtml(item[field])+'</span><span class="leader-count">'+Number(item.count).toLocaleString('sv-SE')+'</span></li>';}).join(''):'<li>Inga data ännu</li>';};
+    leaderUsers.innerHTML=render(data.users,'author');leaderTerms.innerHTML=render(data.terms,'term');
+  }catch(error){leaderUsers.innerHTML='<li>Kunde inte ladda topplistan</li>';leaderTerms.innerHTML='<li>Försök igen senare</li>';}
+}
+document.querySelectorAll('.view-btn').forEach(function(button){button.addEventListener('click',function(){activeView=button.dataset.view;document.querySelectorAll('.view-btn').forEach(function(item){item.classList.toggle('active',item===button);});const ranking=activeView==='leaderboard';searchPanel.hidden=ranking;tabsWrap.hidden=ranking;typeFilterBox.hidden=ranking;leaderboardBox.hidden=!ranking;resultsBox.hidden=ranking;emptyBox.hidden=ranking;loadMoreBtn.hidden=ranking;statusBox.hidden=ranking;if(ranking){loadLeaderboard();}else{runSearch();}});});
 
 /* ---------- Init ---------- */
 emptyBox.style.display = 'block';
