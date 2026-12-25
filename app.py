@@ -27,23 +27,16 @@ def as_int(value, default, maximum=None):
 
 @app.get("/")
 def index():
-    rows("""CREATE TABLE IF NOT EXISTS comment_visibility (
-      comment_id BIGINT PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
-      missing_scan_count INTEGER NOT NULL DEFAULT 0,
-      first_missing_at TIMESTAMPTZ,
-      last_missing_at TIMESTAMPTZ,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )""")
+    # Keep the initial HTML response independent of Neon. The
+    # comment_visibility table is created by migrations/002_comment_visibility.sql.
     return render_template("index.html")
 
 @app.get("/health")
 def health():
-    try:
-        rows("SELECT 1")
-        return jsonify({"status":"ok","database":"neon"})
-    except Exception:
-        app.logger.exception("Neon health check failed")
-        return jsonify({"status":"error","database":"unavailable"}), 503
+    # Render uses this endpoint as a process liveness check. Do not make
+    # service health depend on Neon availability or wake the database merely
+    # because Render is checking whether the web process is alive.
+    return jsonify({"status": "ok"})
 
 @app.get("/api/stats")
 def stats():
