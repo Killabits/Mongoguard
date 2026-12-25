@@ -166,7 +166,32 @@ def init_db(conn):
         added_comments integer NOT NULL DEFAULT 0, added_live_chat integer NOT NULL DEFAULT 0,
         errors integer NOT NULL DEFAULT 0, details jsonb NOT NULL DEFAULT '{}'::jsonb
       )""")
+
+    conn.execute("""
+      CREATE TABLE IF NOT EXISTS comment_visibility (
+        comment_id BIGINT PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+        missing_scan_count INTEGER NOT NULL DEFAULT 0,
+        first_missing_at TIMESTAMPTZ,
+        last_missing_at TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )""")
     conn.commit()
+
+
+def record_comment_visibility(conn, video_id, comments, expected_count):
+    """Only count absences when yt-dlp returned the exact advertised comment count."""
+    if expected_count is None:
+        return False
+    try:
+        expected = int(expected_count)
+    except (TypeError, ValueError):
+        return False
+    if expected < 0 or len(comments) != expected:
+        return False
+    present = sorted({str(item.get("source_id") or item.get("comment_id") or item.get("id") or "").strip() for item in comments} - {""})
+    conn.execute("""UPDATE comment_visibility cv SET missing_scan_count=0, first_missing_at=NULL, last_missing_at=NULL, updated_at=now() FROM comments c WHERE cv.comment_id=c.id AND c.video_id=%s AND c.comment_type='comment' AND c.source_comment_id=ANY(%s)""", (video_id,present))
+    conn.execute("""INSERT INTO comment_visibility(comment_id,missing_scan_count,first_missing_at,last_missing_at) SELECT c.id,1,now(),now() FROM comments c WHERE c.video_id=%s AND c.comment_type='comment' AND c.source_comment_id IS NOT NULL AND NOT (c.source_comment_id=ANY(%s)) ON CONFLICT(comment_id) DO UPDATE SET missing_scan_count=comment_visibility.missing_scan_count+1, first_missing_at=COALESCE(comment_visibility.first_missing_at,now()), last_missing_at=now(), updated_at=now()""", (video_id,present))
+    return True
 
 
 def choose_batch(conn, channel, known_ids, limit=None):
@@ -284,6 +309,7 @@ def main():
                           (video_id,info.get("title") or video_id,date,bool(comments),bool(chat),video_url,channel))
                         c = insert_rows(conn,video_id,"comment",comments)
                         l = insert_rows(conn,video_id,"live_chat",chat)
+                        visibility_checked = record_comment_visibility(conn, video_id, comments, info.get("comment_count"))
                         if c:
                             conn.execute("UPDATE videos SET had_comments=true WHERE video_id=%s",(video_id,))
                         if l:
@@ -296,7 +322,7 @@ def main():
                         stats["scanned"] += 1
                         stats["added_comments"] += c
                         stats["added_live_chat"] += l
-                        print(f"{video_id}: +{c} comments, +{l} live chat")
+                        print(f"{video_id}: +{c} comments, +{l} live chat; comment visibility checked={visibility_checked}")
             status = "success" if stats["errors"] == 0 else ("partial" if stats["scanned"] else "failed")
             conn.execute("""UPDATE mongoguard_import_runs SET finished_at=now(),status=%s,
               scanned=%s,added_comments=%s,added_live_chat=%s,errors=%s,details=%s
