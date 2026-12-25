@@ -125,11 +125,22 @@ def leaderboard():
                     phrase = " ".join(phrase_tokens)
                     if phrase not in excluded and not all(t in excluded for t in phrase_tokens):
                         counts[phrase] = counts.get(phrase, 0) + 1
-        terms = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:10]
+        ranked_terms = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        terms = ranked_terms[:10]
+        lookup = request.args.get("lookup", "").strip().casefold()
+        lookup_result = None
+        if lookup:
+            for rank, (term, count) in enumerate(ranked_terms, start=1):
+                if term == lookup:
+                    lookup_result = {"term":term,"count":count,"rank":rank}
+                    break
+            if lookup_result is None:
+                lookup_result = {"term":lookup,"count":0,"rank":None}
         video_count = rows(scope + " SELECT COUNT(*)::int AS n FROM recent")[0]["n"]
         return jsonify({"videos":video_count,
           "users":[{"author":r["author"],"count":r["count"]} for r in users],
           "terms":[{"term":term,"count":count} for term,count in terms],
+          "lookup":lookup_result,
           "excluded_count":len(excluded)})
     except Exception:
         app.logger.exception("Leaderboard failed")
