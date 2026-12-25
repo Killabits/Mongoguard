@@ -1514,7 +1514,7 @@ function highlightSearchTerms(value) {
   if (!query) return escapeHtml(text);
   const terms = query.split(/\s+/).filter(term => term.length >= 2);
   if (!terms.length) return escapeHtml(text);
-  const escaped = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\term.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')'));
+  const escaped = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const pattern = new RegExp('(' + escaped.join('|') + ')', 'gi');
   return text.split(pattern).map(part => terms.some(term => part.toLowerCase() === term.toLowerCase())
     ? '<mark class="search-highlight">' + escapeHtml(part) + '</mark>'
