@@ -90,13 +90,81 @@ def authors():
         return jsonify({"error":"Databasfel vid författarsökning"}),500
 
 
-# Cached full-archive leaderboard results; database performs aggregation set-wise.
+# Full-archive leaderboard. Each term is counted once per message.
 _leaderboard_cache = {"created": 0.0, "data": None}
 _LEADERBOARD_CACHE_SECONDS = 300
 
-# Full archive leaderboard cache. Counts are distinct messages, not occurrences.
-_leaderboard_cache = {"created": 0.0, "data": None}
-_LEADERBOARD_CACHE_SECONDS = 300
+_LEADERBOARD_STOPWORDS = set("""
+och att det i en jag du vi ni de dom dem den det som för med till på av är var vara varit
+blir blev bli har hade haft ha kan kunde kunna ska skulle vill vilja ville kommer kom komma
+går gick gå gör gjorde gjort säger sa sagt tror trodde tycka tycker tänker tänkte vet veta
+visste känner kände finns fanns måste borde bör får fick få ger gav ta tog tar ser såg se
+hela allt alla alltid aldrig ofta ibland här där då nu när hur vad vem vilken vilket vilka
+varför därför han hon hen hans hennes deras sin sitt sina ett flera från över under efter
+före igen ju väl typ liksom alltså hej jätte roligt kul mig dig sig min mitt mina din ditt
+vår vårt våra denna detta dessa någon några något ingen inget inga upp ner ut sedan redan
+väldigt ganska kanske själv själva samma annan andra annat många mest lite liten stora stor
+bra fint tack hallå ja nej jo nä mm haha hehe lol omg okej fan jävla jävlar fuck shit
+man men människa människor person personer kommentar kommentarer kommentera kommenterar
+kommenterat video videon videor kanal kanalen kanaler youtube live chat stream livestream
+inte mycket mer också bara eller helt så som här väl nog ju då när vad hur varför därför
+hon hans hennes deras våra era deras dem dom dig mig sig honom henne vilka vilken vilket
+the a an and or but if then than this that those is are was were be been to of on with from
+at by as it you we they he she them his her our your not no yes have has had do does did
+""".split())
+
+_LEADERBOARD_SQL = """
+WITH tokenized AS (
+  SELECT c.id, array_agg(lower(t.token) ORDER BY t.ord) AS tokens
+  FROM comments c
+  CROSS JOIN LATERAL regexp_split_to_table(
+    c.message, '[^[:alnum:]åäö]+'
+  ) WITH ORDINALITY AS t(token, ord)
+  WHERE t.token <> ''
+  GROUP BY c.id
+),
+terms AS (
+  SELECT DISTINCT tok.id, generated.term
+  FROM tokenized tok
+  CROSS JOIN LATERAL (
+    SELECT tok.tokens[i] AS term
+      FROM generate_series(1, cardinality(tok.tokens)) AS g(i)
+    UNION ALL
+    SELECT array_to_string(tok.tokens[i:i+1], ' ')
+      FROM generate_series(1, cardinality(tok.tokens)-1) AS g(i)
+    UNION ALL
+    SELECT array_to_string(tok.tokens[i:i+2], ' ')
+      FROM generate_series(1, cardinality(tok.tokens)-2) AS g(i)
+    UNION ALL
+    SELECT array_to_string(tok.tokens[i:i+3], ' ')
+      FROM generate_series(1, cardinality(tok.tokens)-3) AS g(i)
+  ) AS generated
+  WHERE
+    (position(' ' IN generated.term) = 0
+      AND length(generated.term) >= 3
+      AND generated.term <> ALL(%s))
+    OR
+    (position(' ' IN generated.term) > 0
+      AND EXISTS (
+        SELECT 1
+        FROM unnest(string_to_array(generated.term, ' ')) AS part
+        WHERE length(part) >= 3 AND part <> ALL(%s)
+      ))
+),
+counts AS (
+  SELECT term, COUNT(*)::bigint AS count
+  FROM terms
+  GROUP BY term
+),
+ranked AS (
+  SELECT term, count,
+    ROW_NUMBER() OVER (ORDER BY count DESC, term ASC) AS rank
+  FROM counts
+)
+SELECT term, count, rank
+FROM ranked
+ORDER BY rank
+"""
 
 @app.get("/api/leaderboard")
 def leaderboard():
@@ -107,110 +175,90 @@ def leaderboard():
         now = time.time()
         lookup = request.args.get("lookup", "").strip().casefold()
         normalized_lookup = " ".join(re.findall(r"[\\wåäö]+", lookup, flags=re.UNICODE))
-        lookup_words = normalized_lookup.split()
         custom = request.args.get("exclude", "")
-        excluded = set("""och att det i en jag du vi ni de dom den som för med till på av är var vara varit blir blev har hade haft ha kan kunde kunna ska skulle vill vilja ville kommer kom komma går gick gå gör gjorde gjort säger sa sagt tror trodde tycka tycker tänker tänkte vet veta visste känner kände finns fanns måste borde bör får fick få ger gav ta tog tar ser såg se hela allt alla alltid aldrig ofta ibland här där då nu när hur vad vem vilken vilket vilka varför därför han hon hen hans hennes deras sin sitt sina ett flera från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul mig dig sig min mitt mina din ditt vår vårt våra denna detta dessa någon några något ingen inget inga upp ner ut sedan redan väldigt ganska kanske själv själva samma annan andra annat många mest lite liten stora stor bra fint tack hallå ja nej jo nä mm haha hehe lol omg okej fan jävla jävlar fuck shit man människa människor person personer kommentar kommentarer kommentera kommenterar kommenterat video videon videor kanal kanalen kanaler youtube live chat stream livestream anjo motvikt rask chrippa jocke the a an and or but if then than this that those is are was were be been to of on with from at by as it you we they he she them his her our your""".split())
+        excluded = set(_LEADERBOARD_STOPWORDS)
         excluded.update(x.strip().casefold() for x in custom.split(",") if x.strip())
+        stopwords = sorted(excluded)
 
         cache = _leaderboard_cache["data"]
-        cache_valid = cache and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS and cache["exclude"] == sorted(excluded)
-
+        cache_valid = (
+            cache
+            and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS
+            and cache["exclude"] == stopwords
+        )
         if cache_valid:
             payload = dict(cache["payload"])
             payload["lookup"] = None
             if normalized_lookup:
-                cached_lookup = cache["lookups"].get(normalized_lookup) if len(lookup_words) == 1 else None
-                if cached_lookup is not None:
-                    payload["lookup"] = cached_lookup
-                else:
-                    if not DATABASE_URL:
-                        raise RuntimeError("DATABASE_URL saknas")
-                    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
-                        with conn.cursor() as cur:
-                            cur.execute("SET LOCAL statement_timeout = '30000ms'")
-                            cur.execute("""
-                                SELECT COUNT(*)::bigint AS count
-                                FROM comments
-                                WHERE search_document @@ phraseto_tsquery('simple', %s)
-                            """, (normalized_lookup,))
-                            count = int(cur.fetchone()["count"])
-                    payload["lookup"] = {"term": normalized_lookup, "count": count, "rank": None}
+                payload["lookup"] = cache["lookups"].get(normalized_lookup)
+                if payload["lookup"] is None:
+                    payload["lookup"] = {"term": normalized_lookup, "count": 0, "rank": None}
             return jsonify(payload)
 
         if not DATABASE_URL:
             raise RuntimeError("DATABASE_URL saknas")
-        stopwords = sorted(excluded)
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = '90000ms'")
                 cur.execute("SELECT COUNT(*)::int AS n FROM videos")
                 video_count = cur.fetchone()["n"]
-                cur.execute("""
-                    WITH words AS (
-                      SELECT DISTINCT c.id, lower(token) AS term
-                      FROM comments c
-                      CROSS JOIN LATERAL regexp_split_to_table(
-                        c.message, '[^[:alnum:]åäö]+'
-                      ) AS token
-                      WHERE length(token) >= 3
-                    ),
-                    counts AS (
-                      SELECT term, COUNT(*)::bigint AS count
-                      FROM words
-                      WHERE NOT (term = ANY(%s))
-                      GROUP BY term
-                    ),
-                    ranked AS (
-                      SELECT term, count,
-                        ROW_NUMBER() OVER (ORDER BY count DESC, term ASC) AS rank
-                      FROM counts
-                    )
-                    SELECT term, count, rank FROM ranked
-                    ORDER BY rank
-                    LIMIT 10000
-                """, (stopwords,))
+                cur.execute(_LEADERBOARD_SQL, (stopwords, stopwords))
                 ranked = cur.fetchall()
-                lookups = {row["term"]: {"term": row["term"], "count": int(row["count"]), "rank": int(row["rank"])}
-                           for row in ranked}
 
-                lookup_result = None
-                if normalized_lookup:
-                    if len(lookup_words) == 1 and normalized_lookup in lookups:
-                        lookup_result = lookups[normalized_lookup]
-                    else:
-                        cur.execute("""
-                            SELECT COUNT(*)::bigint AS count
-                            FROM comments
-                            WHERE search_document @@ phraseto_tsquery('simple', %s)
-                        """, (normalized_lookup,))
-                        lookup_result = {"term": normalized_lookup, "count": int(cur.fetchone()["count"]), "rank": None}
+        lookups = {
+            row["term"]: {
+                "term": row["term"],
+                "count": int(row["count"]),
+                "rank": int(row["rank"])
+            }
+            for row in ranked
+        }
+        terms = [
+            {"term": row["term"], "count": int(row["count"])}
+            for row in ranked[:10]
+        ]
+        lookup_result = lookups.get(normalized_lookup) if normalized_lookup else None
+        if normalized_lookup and lookup_result is None:
+            lookup_result = {"term": normalized_lookup, "count": 0, "rank": None}
 
-        terms = [{"term": row["term"], "count": int(row["count"])} for row in ranked[:10]]
         payload = {"videos": video_count, "terms": terms, "lookup": lookup_result}
-        _leaderboard_cache.update({"created": time.time(), "data": {
-            "exclude": sorted(excluded), "payload": {"videos": video_count, "terms": terms, "lookup": None}, "lookups": lookups
-        }})
+        _leaderboard_cache.update({
+            "created": time.time(),
+            "data": {
+                "exclude": stopwords,
+                "payload": {"videos": video_count, "terms": terms, "lookup": None},
+                "lookups": lookups
+            }
+        })
         return jsonify(payload)
     except Exception:
         app.logger.exception("Leaderboard failed")
         return jsonify({"error": "Kunde inte skapa topplistan"}), 500
 
+
 @app.get("/api/leaderboard/lookup")
 def leaderboard_lookup():
-    phrase = request.args.get("q", "").strip()
+    phrase = request.args.get("q", "").strip().casefold()
     if not phrase:
-        return jsonify({"term": "", "count": 0})
+        return jsonify({"term": "", "count": 0, "rank": None})
     try:
+        import re
+        normalized = " ".join(re.findall(r"[\\wåäö]+", phrase, flags=re.UNICODE))
+        if not normalized:
+            return jsonify({"term": phrase, "count": 0, "rank": None})
+        stopwords = sorted(_LEADERBOARD_STOPWORDS)
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
-                cur.execute("SET LOCAL statement_timeout = '30000ms'")
-                cur.execute("""
-                    SELECT COUNT(*)::bigint AS count
-                    FROM comments
-                    WHERE search_document @@ phraseto_tsquery('simple', %s)
-                """, (phrase,))
-                count = int(cur.fetchone()["count"])
-        return jsonify({"term": phrase, "count": count})
+                cur.execute("SET LOCAL statement_timeout = '90000ms'")
+                cur.execute(_LEADERBOARD_SQL, (stopwords, stopwords))
+                for row in cur:
+                    if row["term"] == normalized:
+                        return jsonify({
+                            "term": normalized,
+                            "count": int(row["count"]),
+                            "rank": int(row["rank"])
+                        })
+        return jsonify({"term": normalized, "count": 0, "rank": None})
     except Exception:
         app.logger.exception("Leaderboard phrase lookup failed")
         return jsonify({"error": "Kunde inte söka efter frasen"}), 500
