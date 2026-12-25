@@ -82,13 +82,48 @@ def authors():
         app.logger.exception("Authors failed")
         return jsonify({"error":"Databasfel vid författarsökning"}),500
 
+
+@app.get("/api/leaderboard")
+def leaderboard():
+    """Rank activity and distinctive terms across the latest ten videos overall."""
+    try:
+        scope = """WITH recent AS (
+          SELECT video_id FROM videos
+          WHERE upload_date >= '20240101'
+          ORDER BY upload_date DESC NULLS LAST, video_id DESC LIMIT 10
+        )"""
+        users = rows(scope + """ SELECT c.author,COUNT(*)::bigint AS count
+          FROM comments c JOIN recent r ON r.video_id=c.video_id
+          WHERE c.comment_type='comment' AND NULLIF(BTRIM(c.author),'') IS NOT NULL
+          GROUP BY c.author ORDER BY count DESC, c.author ASC LIMIT 10""")
+        messages = rows(scope + """ SELECT c.message FROM comments c
+          JOIN recent r ON r.video_id=c.video_id""")
+        import re
+        stop = set("och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick the a an and or but if then than this that those these is are was were be been to of in on for with from at by as it you we they he she them his her our your".split())
+        counts = {}
+        for row in messages:
+            for token in re.findall(r"[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö0-9_-]{2,}", row["message"] or ""):
+                key = token.casefold().strip("_-")
+                if key not in stop and not key.isdigit():
+                    counts[key] = counts.get(key, 0) + 1
+        terms = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:10]
+        video_count = rows(scope + " SELECT COUNT(*)::int AS n FROM recent")[0]["n"]
+        return jsonify({"videos":video_count,
+          "users":[{"author":r["author"],"count":r["count"]} for r in users],
+          "terms":[{"term":term,"count":count} for term,count in terms]})
+    except Exception:
+        app.logger.exception("Leaderboard failed")
+        return jsonify({"error":"Kunde inte skapa topplistan"}),500
+
 @app.get("/api/search")
 def search():
     author=request.args.get("author","").strip()
     q=request.args.get("q","").strip()
     channel=request.args.get("channel","all").strip()
     kind=request.args.get("type","all").strip()
+    status=request.args.get("status","all").strip()
     if kind not in VALID_TYPES: kind="all"
+    if status not in {"all","deleted"}: status="all"
     limit=as_int(request.args.get("limit"),50,200)
     offset=as_int(request.args.get("offset"),0)
     if not author and not q: return jsonify({"results":[],"total":0})
@@ -97,12 +132,16 @@ def search():
     if author: where.append("c.author ILIKE %s"); params.append(f"%{author}%")
     if channel and channel!="all": where.append("v.channel=%s"); params.append(channel)
     if kind!="all": where.append("c.comment_type=%s"); params.append(kind)
+    if status=="deleted":
+        where.append("c.comment_type='comment' AND EXISTS (SELECT 1 FROM comment_visibility cv WHERE cv.comment_id=c.id AND cv.missing_scan_count>=3)")
     clause=" AND ".join(where)
     try:
         total=rows(f"""SELECT COUNT(*)::bigint AS n FROM comments c
           JOIN videos v ON v.video_id=c.video_id WHERE {clause}""",tuple(params))[0]["n"]
-        data=rows(f"""SELECT c.author,c.message,c.offset_ms,c.comment_type,
-          v.title,v.upload_date,v.channel,v.video_id FROM comments c
+        data=rows(f"""SELECT c.id,c.author,c.message,c.offset_ms,c.comment_type,
+          v.title,v.upload_date,v.channel,v.video_id,
+          EXISTS (SELECT 1 FROM comment_visibility cv WHERE cv.comment_id=c.id AND cv.missing_scan_count>=3) AS is_deleted
+          FROM comments c
           JOIN videos v ON v.video_id=c.video_id WHERE {clause}
           ORDER BY v.upload_date DESC NULLS LAST,c.offset_ms ASC NULLS LAST,c.id DESC
           LIMIT %s OFFSET %s""",tuple(params+[limit,offset]))
@@ -114,7 +153,7 @@ def search():
             result.append({"author":r["author"],"message":r["message"],
               "video_title":r["title"],"upload_date":r["upload_date"],
               "comment_type":r["comment_type"],"channel":r["channel"],
-              "url":url,"offset_s":sec})
+              "url":url,"offset_s":sec,"is_deleted":bool(r["is_deleted"])})
         return jsonify({"results":result,"total":total})
     except Exception:
         app.logger.exception("Search failed")
