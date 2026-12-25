@@ -990,8 +990,6 @@ const loadMoreBtn = document.getElementById('loadmore');
 const tabsBox = document.getElementById('tabs');
 const tabsWrap = document.getElementById('tabsWrap');
 const typeFilterBox = document.getElementById('typeFilter');
-const logoImg = document.getElementById('logoImg');
-const logoFallback = document.getElementById('logoFallback');
 const selectionBar = document.getElementById('selectionBar');
 const selectionCount = document.getElementById('selectionCount');
 const clearSelectionBtn = document.getElementById('clearSelectionBtn');
@@ -1024,15 +1022,6 @@ let toastTimer = null;
 
 const MAX_EXPORT_MOBILE = 20;
 const isMobile = () => window.matchMedia('(max-width: 480px)').matches;
-
-logoImg.addEventListener('load', () => {
-  logoImg.style.display = 'block';
-  logoFallback.style.display = 'none';
-});
-logoImg.addEventListener('error', () => {
-  logoImg.style.display = 'none';
-  logoFallback.style.display = 'block';
-});
 
 const CHANNEL_COLORS = {
   'MotVikten': 'var(--accent-motvikt)',
