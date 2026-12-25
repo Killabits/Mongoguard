@@ -544,6 +544,21 @@
   #loadmore:hover { border-color: var(--accent); background: var(--panel-hover); }
   #loadmore:disabled { opacity: 0.55; cursor: default; }
 
+  .site-footer {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 18px 20px 28px;
+    color: var(--muted-dim);
+    font-family: var(--mono);
+    font-size: 11px;
+    text-align: center;
+    letter-spacing: .15px;
+  }
+
+  @media (max-width: 480px) {
+    .site-footer { padding: 16px 14px 24px; }
+  }
+
   /* ---------- Selection bar ---------- */
   .selection-bar {
     position: fixed;
@@ -902,7 +917,7 @@
     <div class="brand">
       <div>
         <span class="wordmark-main">MongoGuard</span>
-        <span class="wordmark-sub">Kommentararkiv &amp; livechatt</span>
+        <span class="wordmark-sub">By Memehyllan</span>
       </div>
     </div>
     <nav class="view-nav" aria-label="Vyer"><button type="button" class="view-btn active" data-view="search">Sök</button><button type="button" class="view-btn" data-view="deleted">Raderade kommentarer</button><button type="button" class="view-btn" data-view="leaderboard">Topplistan (test)</button></nav>
@@ -955,6 +970,8 @@
   </div>
   <button type="button" id="loadmore">Visa fler</button>
 </main>
+
+<footer class="site-footer">latest GitHub commit, 25/12 2026 /pilsnerbritt</footer>
 
 <div class="selection-bar" id="selectionBar" role="toolbar" aria-label="Markerade kommentarer">
   <div class="selection-bar-inner">
