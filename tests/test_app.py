@@ -24,7 +24,7 @@ class SearchApiTests(unittest.TestCase):
                 "author": "@test", "message": "sanning",
                 "offset_ms": 12500, "comment_type": "live_chat",
                 "title": "Testvideo", "upload_date": "20261201",
-                "channel": "ANJO1", "video_id": "abcdefghijk",
+                "channel": "ANJO1", "video_id": "abcdefghijk", "is_deleted": False,
             }],
         ]
         response = self.client.get("/api/search?q=sanning")
