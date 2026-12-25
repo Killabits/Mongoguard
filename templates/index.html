@@ -1377,8 +1377,8 @@ async function runSearch(append = false) {
       statusBox.textContent = 'Inga träffar';
       loadMoreBtn.style.display = 'none';
       emptyBox.style.display = 'block';
-      emptyBox.querySelector('.empty-title').textContent = 'Inga träffar';
-      emptyBox.querySelector('.empty-hint').textContent = 'Prova ett annat sökord, användarnamn eller byt filter.';
+      emptyBox.querySelector('.empty-title').textContent = activeView==='deleted' ? 'Inga raderade kommentarer hittades' : 'Inga träffar';
+      emptyBox.querySelector('.empty-hint').textContent = activeView==='deleted' ? 'Kommentarer visas här när de har saknats vid minst tre fullständiga kontroller.' : 'Prova ett annat sökord, användarnamn eller byt filter.';
       return;
     }
 
@@ -1718,7 +1718,7 @@ document.querySelectorAll('.view-btn').forEach(function(button){button.addEventL
   emptyBox.hidden=ranking;
   loadMoreBtn.hidden=ranking;
   statusBox.hidden=ranking;
-  if(deleted){currentChannel='all';currentType='all';}
+  if(deleted){currentChannel='all';currentType='all';authorInput.value='';queryInput.value='';}
   if(ranking){loadLeaderboard();}else{runSearch();}
 });});
 
