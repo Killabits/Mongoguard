@@ -100,19 +100,44 @@ _LEADERBOARD_CACHE_SECONDS = 300
 
 @app.get("/api/leaderboard")
 def leaderboard():
+    import re
     import time
+
     try:
         now = time.time()
         lookup = request.args.get("lookup", "").strip().casefold()
+        normalized_lookup = " ".join(re.findall(r"[\\wåäö]+", lookup, flags=re.UNICODE))
+        lookup_words = normalized_lookup.split()
         custom = request.args.get("exclude", "")
         excluded = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick mig dig sig min mitt mina din ditt vår vårt våra denna detta dessa någon några något ingen inget inga upp ner ut sedan redan väldigt ganska kanske måste borde blir blev vara varit gör gjorde gjort säger sa hela själv själva samma annan andra annat många mest lite liten stora stor bra fint tack hallå ja nej jo nä mm haha hehe lol omg okej fan jävla jävlar fuck shit the a an and or but if then than this that those is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
         excluded.update(x.strip().casefold() for x in custom.split(",") if x.strip())
+
         cache = _leaderboard_cache["data"]
-        if cache and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS and cache["exclude"] == sorted(excluded):
+        cache_valid = cache and now - _leaderboard_cache["created"] < _LEADERBOARD_CACHE_SECONDS and cache["exclude"] == sorted(excluded)
+
+        if cache_valid:
             payload = dict(cache["payload"])
-            payload["lookup"] = cache["lookups"].get(lookup) if lookup else None
-            if lookup and payload["lookup"] is None:
-                payload["lookup"] = {"term": lookup, "count": 0, "rank": None}
+            payload["lookup"] = None
+            if normalized_lookup:
+                cached_lookup = cache["lookups"].get(normalized_lookup) if len(lookup_words) == 1 else None
+                if cached_lookup is not None:
+                    payload["lookup"] = cached_lookup
+                else:
+                    if not DATABASE_URL:
+                        raise RuntimeError("DATABASE_URL saknas")
+                    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
+                        with conn.cursor() as cur:
+                            cur.execute("SET LOCAL statement_timeout = '30000ms'")
+                            cur.execute("""
+                                SELECT COUNT(*)::bigint AS count
+                                FROM comments
+                                WHERE strpos(
+                                  ' ' || regexp_replace(lower(coalesce(message, '')), '[^[:alnum:]åäö]+', ' ', 'g') || ' ',
+                                  ' ' || %s || ' '
+                                ) > 0
+                            """, (normalized_lookup,))
+                            count = int(cur.fetchone()["count"])
+                    payload["lookup"] = {"term": normalized_lookup, "count": count, "rank": None}
             return jsonify(payload)
 
         if not DATABASE_URL:
@@ -150,24 +175,27 @@ def leaderboard():
                 ranked = cur.fetchall()
                 lookups = {row["term"]: {"term": row["term"], "count": int(row["count"]), "rank": int(row["rank"])}
                            for row in ranked}
-                if lookup and lookup not in lookups:
-                    cur.execute("""
-                        SELECT COUNT(*)::bigint AS count
-                        FROM comments
-                        WHERE strpos(lower(message), %s) > 0
-                    """, (lookup,))
-                    phrase_count = int(cur.fetchone()["count"])
-                    if phrase_count:
-                        lookups[lookup] = {"term": lookup, "count": phrase_count, "rank": None}
+
+                lookup_result = None
+                if normalized_lookup:
+                    if len(lookup_words) == 1 and normalized_lookup in lookups:
+                        lookup_result = lookups[normalized_lookup]
+                    else:
+                        cur.execute("""
+                            SELECT COUNT(*)::bigint AS count
+                            FROM comments
+                            WHERE strpos(
+                              ' ' || regexp_replace(lower(coalesce(message, '')), '[^[:alnum:]åäö]+', ' ', 'g') || ' ',
+                              ' ' || %s || ' '
+                            ) > 0
+                        """, (normalized_lookup,))
+                        lookup_result = {"term": normalized_lookup, "count": int(cur.fetchone()["count"]), "rank": None}
 
         terms = [{"term": row["term"], "count": int(row["count"])} for row in ranked[:10]]
-        payload = {"videos": video_count, "terms": terms, "lookup": None}
+        payload = {"videos": video_count, "terms": terms, "lookup": lookup_result}
         _leaderboard_cache.update({"created": time.time(), "data": {
-            "exclude": sorted(excluded), "payload": payload, "lookups": lookups
+            "exclude": sorted(excluded), "payload": {"videos": video_count, "terms": terms, "lookup": None}, "lookups": lookups
         }})
-        payload["lookup"] = lookups.get(lookup) if lookup else None
-        if lookup and payload["lookup"] is None:
-            payload["lookup"] = {"term": lookup, "count": 0, "rank": None}
         return jsonify(payload)
     except Exception:
         app.logger.exception("Leaderboard failed")
