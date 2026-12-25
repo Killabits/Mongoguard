@@ -781,9 +781,10 @@
     --text: #edf3fb;
     --muted: #9aabc1;
     --muted-dim: #71839c;
-    --accent: #73d6c3;
-    --accent-anjo: #73d6c3;
-    --accent-rask: #b7a0ff;
+    --accent: #8b5cf6;
+    --accent-anjo: #2878e8;
+    --accent-rask: #e58a16;
+    --accent-motvikt: #1ca45c;
     --radius: 12px;
   }
   body {
@@ -885,6 +886,8 @@
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
   }
 
+
+.view-nav{display:flex;gap:22px;border-bottom:1px solid var(--border);margin:0 0 8px;padding:0 2px}.view-btn{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:500 14px var(--sans);padding:11px 2px;white-space:nowrap;cursor:pointer}.view-btn.active{color:var(--text);border-bottom-color:var(--accent);font-weight:600}.badge-live{color:#c4b5fd;background:rgba(139,92,246,.16)}.badge-deleted{color:#fda4af;background:rgba(190,35,65,.2)}.leaderboard-heading{margin:8px 0 20px}.leaderboard-heading h2{font-size:22px;margin:0 0 4px}.leaderboard-heading p{color:var(--muted);font-size:13px;margin:0}.leaderboard-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.leaderboard-panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px}.leaderboard-panel h3{font-size:15px;margin:0 0 16px}.leader-list{margin:0;padding:0;list-style:none;counter-reset:rank}.leader-list li{counter-increment:rank;display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--border);font-size:14px}.leader-list li:before{content:counter(rank);color:var(--muted);font:12px var(--mono)}.leader-count{color:var(--muted);font:12px var(--mono)}@media(max-width:600px){.leaderboard-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -903,7 +906,7 @@
       </div>
       <div>
         <span class="wordmark-main">MongoGuard</span>
-        <span class="wordmark-sub">Kommentararkiv — by Memehyllan</span>
+        <span class="wordmark-sub">Kommentararkiv &amp; livechatt</span>
       </div>
     </div>
     <div class="tabs-wrap" id="tabsWrap">
@@ -938,6 +941,7 @@
 </div>
 
 <main>
+  <section id="leaderboard" hidden><div class="leaderboard-heading"><h2>Topplista</h2><p id="leaderboardScope">Senaste 10 videorna totalt över alla kanaler</p></div><div class="leaderboard-grid"><section class="leaderboard-panel"><h3>Mest aktiva användare</h3><ol id="leaderUsers" class="leader-list"></ol></section><section class="leaderboard-panel"><h3>Mest återkommande ord</h3><ol id="leaderTerms" class="leader-list"></ol></section></div></section>
   <div id="status" aria-live="polite"></div>
   <div id="results" role="feed"></div>
   <div id="empty">
@@ -961,7 +965,7 @@
       <button type="button" class="btn-ghost" id="clearSelectionBtn">Rensa</button>
       <button type="button" class="btn-secondary" id="selectAllBtn">Markera synliga</button>
       <button type="button" class="btn-secondary" id="copyBtn">Kopiera text</button>
-      <button type="button" class="btn-primary" id="exportBtn">Skapa bild</button>
+      <button type="button" class="btn-primary" id="exportBtn">Skapa print</button>
     </div>
   </div>
 </div>
@@ -1007,6 +1011,11 @@ const exportList = document.getElementById('exportList');
 const exportDate = document.getElementById('exportDate');
 const exportMetaFooter = document.getElementById('exportMetaFooter');
 const toastEl = document.getElementById('toast');
+const leaderboardBox = document.getElementById('leaderboard');
+const leaderUsers = document.getElementById('leaderUsers');
+const leaderTerms = document.getElementById('leaderTerms');
+const searchPanel = document.querySelector('.search-panel');
+let activeView = 'search';
 
 let currentOffset = 0;
 let currentTotal = 0;
@@ -1034,7 +1043,7 @@ logoImg.addEventListener('error', () => {
 });
 
 const CHANNEL_COLORS = {
-  'MotVikten': 'var(--accent)',
+  'MotVikten': 'var(--accent-motvikt)',
   'ANJO1': 'var(--accent-anjo)',
   'CarlFredrikAlexanderRask': 'var(--accent-rask)',
 };
@@ -1333,7 +1342,7 @@ async function runSearch(append = false) {
   const author = authorInput.value.trim();
   const query = queryInput.value.trim();
 
-  if (!author && !query) {
+  if (!author && !query && activeView !== 'deleted') {
     resultsBox.innerHTML = '';
     statusBox.innerHTML = '';
     emptyBox.style.display = 'block';
@@ -1363,6 +1372,7 @@ async function runSearch(append = false) {
   if (query) params.set('q', query);
   if (currentChannel !== 'all') params.set('channel', currentChannel);
   if (currentType !== 'all') params.set('type', currentType);
+  if (activeView === 'deleted') params.set('status', 'deleted');
   params.set('offset', currentOffset);
 
   statusBox.innerHTML = `<span class="status-spinner" aria-hidden="true"></span><span>Söker …</span>`;
@@ -1622,7 +1632,7 @@ async function exportSelected() {
 
   const originalLabel = exportBtn.textContent;
   exportBtn.disabled = true;
-  exportBtn.textContent = 'Skapar bild…';
+  exportBtn.textContent = 'Skapar print…';
 
   exportDate.textContent = new Date().toLocaleDateString('sv-SE');
   exportMetaFooter.textContent = `${indices.length} kommentar${indices.length === 1 ? '' : 'er'} · MongoGuard · by Memehyllan`;
@@ -1663,12 +1673,12 @@ async function exportSelected() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mongoguard_kommentarer_${new Date().toISOString().slice(0, 10)}.png`;
+    a.download = `mongoguard_print_${new Date().toISOString().slice(0, 10)}.png`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('Bild sparad');
+    showToast('Print sparad');
   } catch (e) {
     console.error(e);
     showToast('Kunde inte skapa bilden');
