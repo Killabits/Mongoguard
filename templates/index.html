@@ -1701,8 +1701,25 @@ async function loadLeaderboard(){
   }catch(error){leaderTerms.innerHTML='<li>Kunde inte läsa topplistan. Försök igen senare.</li>';document.getElementById('leaderboardScope').textContent='Topplistan kunde inte laddas.';}
 }
 document.getElementById('leaderApply').addEventListener('click',loadLeaderboard);
-document.getElementById('leaderLookupBtn').addEventListener('click',loadLeaderboard);
-document.getElementById('leaderLookup').addEventListener('keydown',function(event){if(event.key==='Enter')loadLeaderboard();});
+async function searchLeaderboardPhrase(){
+  const input=document.getElementById('leaderLookup');
+  const found=document.getElementById('leaderLookupResult');
+  const phrase=input.value.trim();
+  if(!phrase){found.textContent='Skriv ett ord eller en fras först.';return;}
+  found.textContent='Söker…';
+  const button=document.getElementById('leaderLookupBtn');
+  button.disabled=true;
+  try{
+    const response=await fetch('/api/leaderboard/lookup?q='+encodeURIComponent(phrase));
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||'HTTP '+response.status);
+    found.textContent='“'+data.term+'”: '+Number(data.count).toLocaleString('sv-SE')+' kommentarer/meddelanden.';
+  }catch(error){
+    found.textContent='Sökningen misslyckades. Försök igen.';
+  }finally{button.disabled=false;}
+}
+document.getElementById('leaderLookupBtn').addEventListener('click',searchLeaderboardPhrase);
+document.getElementById('leaderLookup').addEventListener('keydown',function(event){if(event.key==='Enter')searchLeaderboardPhrase();});
 document.getElementById('leaderExclude').addEventListener('keydown',function(event){if(event.key==='Enter')loadLeaderboard();});
 document.querySelectorAll('.view-btn').forEach(function(button){button.addEventListener('click',function(){
   activeView=button.dataset.view;
