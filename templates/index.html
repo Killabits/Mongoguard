@@ -910,6 +910,61 @@
 
 .leader-lookup{border-top:1px solid var(--border);margin-top:14px;padding-top:14px}.leader-lookup label{display:block;color:var(--muted);font-size:12px;margin-bottom:8px}.leader-lookup p{font-size:13px;color:var(--text);margin:4px 0 0}
 [hidden]{display:none!important}
+
+  /* Result-card refinement: clearer content hierarchy, with touch-friendly mobile layout. */
+  .entry { padding: 15px 16px; }
+  .author { font-family: var(--sans); font-size: 14px; font-weight: 600; }
+  .badge-group { gap: 7px; }
+  .channel-name { font-size: 11.5px; letter-spacing: .1px; }
+  .badge {
+    display: inline-flex; align-items: center; min-height: 22px;
+    padding: 2px 8px; border-radius: 999px;
+    background: rgba(130,150,180,.10); color: var(--muted);
+    font-size: 11px;
+  }
+  .message { font-size: 15.5px; line-height: 1.58; }
+  .meta {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 10px; padding-top: 9px; margin-top: 12px;
+    border-top: 1px solid rgba(130,150,180,.13);
+    font-family: var(--sans); font-size: 12px; line-height: 1.5;
+  }
+  .meta a {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px;
+    min-width: 0; flex: 1; color: var(--muted);
+  }
+  .meta .video-time { color: var(--muted-dim); font: 11px var(--mono); }
+  .meta .video-title { color: #aab9ce; font-size: 12px; font-weight: 500; }
+  .meta .video-date {
+    color: var(--muted-dim); font: 11px var(--mono);
+    white-space: nowrap; padding-left: 8px; border-left: 1px solid var(--border-strong);
+  }
+  .entry-copy {
+    flex: 0 0 auto; border: 1px solid var(--border); border-radius: 7px;
+    background: transparent; color: var(--muted); padding: 5px 8px;
+    min-height: 32px; font: 11px var(--sans); cursor: pointer;
+  }
+  .entry-copy:hover, .entry-copy:focus-visible { color: var(--text); border-color: var(--accent); }
+  .search-highlight { background: rgba(245,190,75,.22); color: #ffe2a1; border-radius: 3px; padding: 0 1px; }
+  #status { gap: 5px; }
+  #status::first-letter { color: var(--text); }
+  @media (hover: hover) and (pointer: fine) {
+    .entry:hover { transform: translateY(-1px); }
+    .entry-copy { opacity: .55; }
+    .entry:hover .entry-copy, .entry-copy:focus-visible { opacity: 1; }
+  }
+  @media (max-width: 480px) {
+    .entry { padding: 13px 12px; }
+    .entry-top { gap: 5px; }
+    .badge-group { padding-left: 34px; gap: 7px; }
+    .message { font-size: 15.5px; line-height: 1.6; }
+    .meta { gap: 7px; margin-top: 11px; padding-top: 9px; }
+    .meta a { gap: 3px 7px; }
+    .meta .video-title { font-size: 12px; }
+    .meta .video-date { font-size: 10.5px; }
+    .entry-copy { min-height: 36px; padding: 6px 8px; }
+  }
+
 </style>
 </head>
 <body>
@@ -1436,6 +1491,44 @@ async function runSearch(append = false) {
 function renderEntry(r, index) {
   const typeLabel = r.comment_type === 'live_chat' ? 'Livechatt' : 'Kommentar';
   const time = r.offset_s !== null && r.offset_s !== undefined ? formatOffset(r.offset_s) : null;
+  const date = formatUploadDate(r.upload_date);
+  const color = r.channel ? colorForChannel(r.channel) : 'var(--accent)';
+  return `
+    <div class="entry" style="--entry-color: ${color};" data-index="${index}">
+      <div class="entry-top">
+        <span class="entry-left">
+          <label class="entry-select-wrap">
+            <input type="checkbox" class="entry-select" data-index="${index}" aria-label="Markera kommentar för export">
+          </label>
+          <span class="author">${escapeHtml(r.author || 'Okänd')}</span>
+        </span>
+        <span class="badge-group">
+          ${r.channel ? `<span class="channel-dot" style="--entry-color: ${color};"></span><span class="channel-name">${escapeHtml(displayName(r.channel))}</span>` : ''}
+          <span class="badge">${typeLabel}</span>
+        </span>
+      </div>
+      <div class="message">${highlightSearchTerms(r.message || '')}</div>
+      <div class="meta">
+        <a href="${escapeAttr(r.url || '#')}" target="_blank" rel="noopener">
+          ${time ? `<span class="video-time">${escapeHtml(time)}</span>` : ''}
+          ${r.video_title ? `<span class="video-title">${escapeHtml(r.video_title)}</span>` : ''}
+          ${date ? `<span class="video-date">${escapeHtml(date)}</span>` : ''}
+        </a>
+        <button type="button" class="entry-copy" data-copy-index="${index}" aria-label="Kopiera kommentar" title="Kopiera kommentar">Kopiera</button>
+      </div>
+    </div>
+  `;
+}
+
+function highlightSearchTerms(value) {
+  const text = String(value == null ? '' : value);
+  const query = queryInput.value.trim();
+  if (!query) return escapeHtml(text);
+  const terms = query.split(/\\s+/).filter(term => term.length >= 2);
+  if (!terms.length) return escapeHtml(text);
+  const pattern = new RegExp('(' + terms.map(term => term.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\function renderEntry(r, index) {
+  const typeLabel = r.comment_type === 'live_chat' ? 'Livechatt' : 'Kommentar';
+  const time = r.offset_s !== null && r.offset_s !== undefined ? formatOffset(r.offset_s) : null;
   const color = r.channel ? colorForChannel(r.channel) : 'var(--accent)';
   return `
     <div class="entry" style="--entry-color: ${color};" data-index="${index}">
@@ -1459,6 +1552,11 @@ function renderEntry(r, index) {
       </div>
     </div>
   `;
+}
+')).join('|') + ')', 'gi');
+  return text.split(pattern).map(part => terms.some(term => part.toLowerCase() === term.toLowerCase())
+    ? '<mark class="search-highlight">' + escapeHtml(part) + '</mark>'
+    : escapeHtml(part)).join('');
 }
 
 function formatUploadDate(value) {
@@ -1495,6 +1593,30 @@ function escapeAttr(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }
+
+
+/* Copy an individual result without selecting it for export. */
+resultsBox.addEventListener('click', async (e) => {
+  const button = e.target.closest('.entry-copy');
+  if (!button) return;
+  const index = Number(button.dataset.copyIndex);
+  const item = allResults[index];
+  if (!item) return;
+  try {
+    await navigator.clipboard.writeText(String(item.message || ''));
+    showToast('Kommentar kopierad');
+  } catch (error) {
+    const field = document.createElement('textarea');
+    field.value = String(item.message || '');
+    field.style.position = 'fixed';
+    field.style.left = '-9999px';
+    document.body.appendChild(field);
+    field.select();
+    try { document.execCommand('copy'); showToast('Kommentar kopierad'); }
+    catch (copyError) { showToast('Kunde inte kopiera'); }
+    field.remove();
+  }
+});
 
 /* ---------- Selection ---------- */
 resultsBox.addEventListener('click', (e) => {
