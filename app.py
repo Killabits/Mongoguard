@@ -190,24 +190,19 @@ def leaderboard_lookup():
         return jsonify({"term": "", "count": 0, "rank": None})
     try:
         import re
-        normalized = " ".join(re.findall(r"[\wåäö]+", phrase, flags=re.UNICODE))
+        normalized = " ".join(re.findall(r"[\\wåäö]+", phrase, flags=re.UNICODE))
         if not normalized:
             return jsonify({"term": phrase, "count": 0, "rank": None})
-        excluded = set(_LEADERBOARD_STOPWORDS)
-        excluded.update(x.strip().casefold() for x in request.args.get("exclude", "").split(",") if x.strip())
-        stopwords = sorted(excluded)
+        pattern = r"(^|[^[:alnum:]åäö])" + re.escape(normalized).replace(r"\\ ", r"\\s+") + r"([^[:alnum:]åäö]|$)"
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
-                cur.execute("SET LOCAL statement_timeout = '90000ms'")
-                cur.execute(_LEADERBOARD_SQL, (stopwords, stopwords))
-                for row in cur:
-                    if row["term"] == normalized:
-                        return jsonify({
-                            "term": normalized,
-                            "count": int(row["count"]),
-                            "rank": int(row["rank"])
-                        })
-        return jsonify({"term": normalized, "count": 0, "rank": None})
+                cur.execute("SET LOCAL statement_timeout = '120000ms'")
+                cur.execute(
+                    "SELECT COUNT(DISTINCT id)::bigint AS n FROM comments WHERE message ~* %s",
+                    (pattern,),
+                )
+                count = int(cur.fetchone()["n"])
+        return jsonify({"term": normalized, "count": count, "rank": None})
     except Exception:
         app.logger.exception("Leaderboard phrase lookup failed")
         return jsonify({"error": "Kunde inte söka efter frasen"}), 500
