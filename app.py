@@ -246,7 +246,9 @@ def leaderboard_lookup():
         normalized = " ".join(re.findall(r"[\\wåäö]+", phrase, flags=re.UNICODE))
         if not normalized:
             return jsonify({"term": phrase, "count": 0, "rank": None})
-        stopwords = sorted(_LEADERBOARD_STOPWORDS)
+        excluded = set(_LEADERBOARD_STOPWORDS)
+        excluded.update(x.strip().casefold() for x in request.args.get("exclude", "").split(",") if x.strip())
+        stopwords = sorted(excluded)
         with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
             with conn.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = '90000ms'")
