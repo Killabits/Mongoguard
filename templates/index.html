@@ -945,7 +945,8 @@
     min-height: 32px; font: 11px var(--sans); cursor: pointer;
   }
   .entry-copy:hover, .entry-copy:focus-visible { color: var(--text); border-color: var(--accent); }
-  .results-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px; }\n  .sort-control { display:flex; align-items:center; gap:7px; color:var(--muted); font:12px var(--sans); }\n  .sort-control select { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font:12px var(--sans); min-height:34px; }\n  .deleted-info { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:10px; color:var(--muted-dim); font:11px var(--sans); }
+  .results-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+  .sort-control { display:flex; align-items:center; gap:7px; color:var(--muted); font:12px var(--sans); }\n  .sort-control select { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font:12px var(--sans); min-height:34px; }\n  .deleted-info { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:10px; color:var(--muted-dim); font:11px var(--sans); }
   .badge-deleted { color:#fda4af; background:rgba(190,35,65,.2); }
   .search-highlight { background: rgba(245,190,75,.22); color: #ffe2a1; border-radius: 3px; padding: 0 1px; }
   #status { gap: 5px; }
@@ -1067,7 +1068,8 @@ const authorClear = document.getElementById('authorClear');
 const queryClear = document.getElementById('queryClear');
 const suggestionsBox = document.getElementById('suggestions');
 const resultsBox = document.getElementById('results');
-const statusBox = document.getElementById('status');\nconst sortOrder = document.getElementById('sortOrder');
+const statusBox = document.getElementById('status');
+const sortOrder = document.getElementById('sortOrder');
 const emptyBox = document.getElementById('empty');
 const loadMoreBtn = document.getElementById('loadmore');
 const tabsBox = document.getElementById('tabs');
@@ -1436,7 +1438,8 @@ async function runSearch(append = false) {
   if (query) params.set('q', query);
   if (currentChannel !== 'all') params.set('channel', currentChannel);
   if (currentType !== 'all') params.set('type', currentType);
-  if (activeView === 'deleted') params.set('status', 'deleted');\n  params.set('sort', sortOrder ? sortOrder.value : 'newest');
+  if (activeView === 'deleted') params.set('status', 'deleted');
+  params.set('sort', sortOrder ? sortOrder.value : 'newest');
   params.set('offset', currentOffset);
 
   statusBox.innerHTML = `<span class="status-spinner" aria-hidden="true"></span><span>Söker …</span>`;
@@ -1493,7 +1496,8 @@ async function runSearch(append = false) {
 function renderEntry(r, index) {
   const typeLabel = r.comment_type === 'live_chat' ? 'Livechatt' : 'Kommentar';
   const time = r.offset_s !== null && r.offset_s !== undefined ? formatOffset(r.offset_s) : null;
-  const date = formatUploadDate(r.upload_date);\n  const commentDate = r.comment_created_at ? formatCommentDate(r.comment_created_at) : '';
+  const date = formatUploadDate(r.upload_date);
+  const commentDate = r.comment_created_at ? formatCommentDate(r.comment_created_at) : '';
   const color = r.channel ? colorForChannel(r.channel) : 'var(--accent)';
   const deletedInfo = r.is_deleted
     ? '<div class="deleted-info"><span class="badge badge-deleted">Raderad</span>' +
@@ -1530,7 +1534,11 @@ function highlightSearchTerms(value) {
     : escapeHtml(part)).join('');
 }
 
-function formatCommentDate(value) {\n  const parsed = new Date(value);\n  if (Number.isNaN(parsed.getTime())) return '';\n  return parsed.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' });\n}\n\nfunction formatUploadDate(value) {
+function formatCommentDate(value) {
+  const parsed = new Date(value);\n  if (Number.isNaN(parsed.getTime())) return '';\n  return parsed.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function formatUploadDate(value) {
   if (!value) return '';
   const raw = String(value).trim();
   const compact = raw.match(/^(\d{4})(\d{2})(\d{2})$/);
@@ -1567,7 +1575,9 @@ function escapeAttr(str) {
 
 
 /* Copy an individual result without selecting it for export. */
-sortOrder?.addEventListener('change', () => runSearch(false));\n\nresultsBox.addEventListener('click', async (e) => {
+sortOrder?.addEventListener('change', () => runSearch(false));
+
+resultsBox.addEventListener('click', async (e) => {
   const button = e.target.closest('.entry-copy');
   if (!button) return;
   const index = Number(button.dataset.copyIndex);
