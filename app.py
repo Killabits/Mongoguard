@@ -141,8 +141,8 @@ def leaderboard():
                         AND NOT (term = ANY(%s))
                         AND (size > 1 OR length(term) >= 3)
                         AND (size = 1 OR EXISTS (
-                          SELECT 1 FROM unnest(parts) p
-                          WHERE length(p) >= 3 AND NOT (p = ANY(%s))
+                          SELECT 1 FROM unnest(parts) AS part(word)
+                          WHERE length(part.word) >= 3 AND NOT (part.word = ANY(%s))
                         ))
                       GROUP BY term
                     ),
