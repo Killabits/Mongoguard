@@ -174,7 +174,7 @@ def leaderboard():
     try:
         now = time.time()
         lookup = request.args.get("lookup", "").strip().casefold()
-        normalized_lookup = " ".join(re.findall(r"[\\wåäö]+", lookup, flags=re.UNICODE))
+        normalized_lookup = " ".join(re.findall(r"[\wåäö]+", lookup, flags=re.UNICODE))
         custom = request.args.get("exclude", "")
         excluded = set(_LEADERBOARD_STOPWORDS)
         excluded.update(x.strip().casefold() for x in custom.split(",") if x.strip())
@@ -243,7 +243,7 @@ def leaderboard_lookup():
         return jsonify({"term": "", "count": 0, "rank": None})
     try:
         import re
-        normalized = " ".join(re.findall(r"[\\wåäö]+", phrase, flags=re.UNICODE))
+        normalized = " ".join(re.findall(r"[\wåäö]+", phrase, flags=re.UNICODE))
         if not normalized:
             return jsonify({"term": phrase, "count": 0, "rank": None})
         excluded = set(_LEADERBOARD_STOPWORDS)
