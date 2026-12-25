@@ -92,7 +92,7 @@ def authors():
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    """Rank activity and distinctive terms across the latest ten videos overall."""
+    """Rank active users and recurring words/phrases in the latest ten videos."""
     try:
         scope = """WITH recent AS (
           SELECT video_id FROM videos
@@ -106,18 +106,31 @@ def leaderboard():
         messages = rows(scope + """ SELECT c.message FROM comments c
           JOIN recent r ON r.video_id=c.video_id""")
         import re
-        stop = set("och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick the a an and or but if then than this that those these is are was were be been to of in on for with from at by as it you we they he she them his her our your".split())
+        default_stop = set("""och att det i en jag du vi ni de dom den som för med till på av är var har hade kan ska skulle inte men om så eller också bara mycket mer mindre här där då när hur vad vem vilken vilket och han hon hans hennes deras sin sitt sina ett flera alla från över under efter före igen ju väl typ liksom alltså hej jätte roligt kul få får fick man mig dig sig min mitt mina din ditt dina vår vårt våra era ert deras denna detta dessa sådant sådana någon några något ingen inget inga härifrån därifrån upp ner ut in då nu sedan redan också väl nog ju väl bara väl typ alltså asså ba liksom typiskt väldigt ganska kanske måste borde ska skulle blir blev vara varit är var har hade haft gör gjorde gjort säger sa sägerna säger väl sådär sånt såna sådant hela själv själva samma annan andra annat mycket många mest mindre lite liten stora stor bra fint kul roligt trevligt tack tackar hej hallå godmorgon godnatt ja nej jo nä mm mmm haha hahaha hehe lol omg ok okej okej då typ va väl fan jävla jävlar fuck shit damn the a an and or but if then than this that those these is are was were be been to of in on for with from at by as it you we they he she them his her our your""".split())
+        custom = request.args.get("exclude", "")
+        excluded = default_stop | {part.strip().casefold() for part in custom.split(",") if part.strip()}
         counts = {}
         for row in messages:
-            for token in re.findall(r"[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö0-9_-]{2,}", row["message"] or ""):
-                key = token.casefold().strip("_-")
-                if key not in stop and not key.isdigit():
-                    counts[key] = counts.get(key, 0) + 1
+            tokens = [t.casefold() for t in re.findall(r"[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö0-9_-]*", row["message"] or "")]
+            for token in tokens:
+                if len(token) >= 3 and token not in excluded:
+                    counts[token] = counts.get(token, 0) + 1
+            # Also count recurring 2-4 word phrases. Stopwords are allowed inside phrases,
+            # so expressions such as "dag in dag ut" remain discoverable.
+            for size in (2, 3, 4):
+                for i in range(len(tokens) - size + 1):
+                    phrase_tokens = tokens[i:i + size]
+                    if any(len(t) < 2 for t in phrase_tokens):
+                        continue
+                    phrase = " ".join(phrase_tokens)
+                    if phrase not in excluded and not all(t in excluded for t in phrase_tokens):
+                        counts[phrase] = counts.get(phrase, 0) + 1
         terms = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:10]
         video_count = rows(scope + " SELECT COUNT(*)::int AS n FROM recent")[0]["n"]
         return jsonify({"videos":video_count,
           "users":[{"author":r["author"],"count":r["count"]} for r in users],
-          "terms":[{"term":term,"count":count} for term,count in terms]})
+          "terms":[{"term":term,"count":count} for term,count in terms],
+          "excluded_count":len(excluded)})
     except Exception:
         app.logger.exception("Leaderboard failed")
         return jsonify({"error":"Kunde inte skapa topplistan"}),500
