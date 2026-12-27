@@ -35,7 +35,7 @@ def log_public_page_visit(response):
             if visitor_ip == "unknown" and request.remote_addr:
                 visitor_ip = request.remote_addr
         visited_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        app.logger.info("MONGOGUARD_VISIT ip=%s timestamp=%s", visitor_ip, visited_at)
+        app.logger.warning("MONGOGUARD_VISIT ip=%s timestamp=%s", visitor_ip, visited_at)
     return response
 
 def rows(sql, params=()):
