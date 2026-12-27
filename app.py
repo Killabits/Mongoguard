@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """MongoGuard Flask app backed by Neon PostgreSQL."""
 import os
+import ipaddress
+from datetime import datetime, timezone
 import psycopg
 from psycopg.rows import dict_row
 from flask import Flask, jsonify, render_template, request
@@ -8,6 +10,25 @@ from flask import Flask, jsonify, render_template, request
 DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("NEON_DATABASE_URL")
 VALID_TYPES = {"all", "comment", "live_chat"}
 app = Flask(__name__)
+
+
+@app.after_request
+def log_public_page_visit(response):
+    """Log only successful visits to the public HTML page, not API/assets/health checks."""
+    if request.method == "GET" and request.path == "/" and response.status_code < 400:
+        # Render sits behind Cloudflare. CF-Connecting-IP is preferred because
+        # X-Forwarded-For can contain client-supplied values on proxy chains.
+        candidate = request.headers.get("CF-Connecting-IP", "").strip()
+        try:
+            visitor_ip = str(ipaddress.ip_address(candidate))
+        except ValueError:
+            # Never trust a raw X-Forwarded-For value as a fallback.
+            # If the trusted edge header is absent, record the direct peer
+            # (which may be Render's proxy) rather than a spoofable address.
+            visitor_ip = request.remote_addr or "unknown"
+        visited_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        app.logger.info("MONGOGUARD_VISIT ip=%s timestamp=%s", visitor_ip, visited_at)
+    return response
 
 def rows(sql, params=()):
     if not DATABASE_URL:
