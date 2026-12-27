@@ -48,6 +48,17 @@ class SearchApiTests(unittest.TestCase):
         self.assertIn("v.channel=%s", sql)
         self.assertEqual(params, ("hej", "ANJO1", "comment"))
 
+    def test_homepage_visit_logs_client_ip_and_timestamp(self):
+        with self.assertLogs(mongo_app.app.logger, level="INFO") as captured:
+            response = self.client.get("/", headers={"CF-Connecting-IP": "203.0.113.25"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any("MONGOGUARD_VISIT" in line and "203.0.113.25" in line and "timestamp=" in line for line in captured.output))
+
+    def test_api_requests_are_not_visitor_page_logs(self):
+        with self.assertLogs(mongo_app.app.logger, level="INFO") as captured:
+            self.client.get("/health", headers={"CF-Connecting-IP": "203.0.113.25"})
+        self.assertFalse(any("MONGOGUARD_VISIT" in line for line in captured.output))
+
     def test_empty_search_does_not_query_database(self):
         with patch("app.rows") as rows:
             response = self.client.get("/api/search")
