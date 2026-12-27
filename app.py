@@ -16,16 +16,24 @@ app = Flask(__name__)
 def log_public_page_visit(response):
     """Log only successful visits to the public HTML page, not API/assets/health checks."""
     if request.method == "GET" and request.path == "/" and response.status_code < 400:
-        # Render sits behind Cloudflare. CF-Connecting-IP is preferred because
-        # X-Forwarded-For can contain client-supplied values on proxy chains.
+        # Render documents X-Forwarded-For as the client-IP header for
+        # requests passing through its edge/load balancers. Prefer the
+        # Cloudflare visitor header when present; otherwise parse the first
+        # valid address from Render's forwarded chain.
         candidate = request.headers.get("CF-Connecting-IP", "").strip()
         try:
             visitor_ip = str(ipaddress.ip_address(candidate))
         except ValueError:
-            # Never trust a raw X-Forwarded-For value as a fallback.
-            # If the trusted edge header is absent, record the direct peer
-            # (which may be Render's proxy) rather than a spoofable address.
-            visitor_ip = request.remote_addr or "unknown"
+            visitor_ip = "unknown"
+            forwarded = request.headers.get("X-Forwarded-For", "")
+            for item in forwarded.split(","):
+                try:
+                    visitor_ip = str(ipaddress.ip_address(item.strip()))
+                    break
+                except ValueError:
+                    continue
+            if visitor_ip == "unknown" and request.remote_addr:
+                visitor_ip = request.remote_addr
         visited_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         app.logger.info("MONGOGUARD_VISIT ip=%s timestamp=%s", visitor_ip, visited_at)
     return response
