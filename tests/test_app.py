@@ -54,10 +54,10 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(any("MONGOGUARD_VISIT" in line and "203.0.113.25" in line and "timestamp=" in line for line in captured.output))
 
-    def test_api_requests_are_not_visitor_page_logs(self):
-        with self.assertLogs(mongo_app.app.logger, level="INFO") as captured:
-            self.client.get("/health", headers={"CF-Connecting-IP": "203.0.113.25"})
-        self.assertFalse(any("MONGOGUARD_VISIT" in line for line in captured.output))
+    @patch("app.app.logger.info")
+    def test_api_requests_are_not_visitor_page_logs(self, log_info):
+        self.client.get("/health", headers={"CF-Connecting-IP": "203.0.113.25"})
+        log_info.assert_not_called()
 
     def test_empty_search_does_not_query_database(self):
         with patch("app.rows") as rows:
