@@ -9,12 +9,10 @@ class SearchApiTests(unittest.TestCase):
         mongo_app.app.config.update(TESTING=True)
         self.client = mongo_app.app.test_client()
 
-    @patch("app.rows")
-    def test_health_checks_neon(self, rows):
-        rows.return_value = [{"?column?": 1}]
+    def test_health_checks_process_liveness(self):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["database"], "neon")
+        self.assertEqual(response.get_json(), {"status": "ok"})
 
     @patch("app.rows")
     def test_search_returns_existing_frontend_contract(self, rows):
@@ -25,6 +23,8 @@ class SearchApiTests(unittest.TestCase):
                 "offset_ms": 12500, "comment_type": "live_chat",
                 "title": "Testvideo", "upload_date": "20261201",
                 "channel": "ANJO1", "video_id": "abcdefghijk", "is_deleted": False,
+                "comment_created_at": None, "missing_scan_count": None,
+                "first_missing_at": None, "last_missing_at": None,
             }],
         ]
         response = self.client.get("/api/search?q=sanning")
@@ -49,7 +49,7 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(params, ("hej", "ANJO1", "comment"))
 
     def test_homepage_visit_logs_client_ip_and_timestamp(self):
-        with self.assertLogs(mongo_app.app.logger, level="INFO") as captured:
+        with self.assertLogs(mongo_app.app.logger, level="WARNING") as captured:
             response = self.client.get("/", headers={"CF-Connecting-IP": "203.0.113.25"})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(any("MONGOGUARD_VISIT" in line and "203.0.113.25" in line and "timestamp=" in line for line in captured.output))
@@ -59,10 +59,10 @@ class SearchApiTests(unittest.TestCase):
             self.client.get("/", headers={"X-Forwarded-For": "198.51.100.42, 10.0.0.1"})
         self.assertTrue(any("198.51.100.42" in line for line in captured.output))
 
-    @patch("app.app.logger.info")
-    def test_api_requests_are_not_visitor_page_logs(self, log_info):
+    @patch("app.app.logger.warning")
+    def test_api_requests_are_not_visitor_page_logs(self, log_warning):
         self.client.get("/health", headers={"CF-Connecting-IP": "203.0.113.25"})
-        log_info.assert_not_called()
+        log_warning.assert_not_called()
 
     def test_empty_search_does_not_query_database(self):
         with patch("app.rows") as rows:
