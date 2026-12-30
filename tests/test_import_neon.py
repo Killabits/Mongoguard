@@ -59,6 +59,34 @@ class NeonImporterUnitTests(unittest.TestCase):
         self.assertEqual(rows[0]["offset_ms"], 1500)
         self.assertTrue(rows[0]["source_id"].startswith("json3:"))
 
+
+    def test_visibility_scan_requires_complete_comment_count(self):
+        class FakeConn:
+            def __init__(self):
+                self.calls = []
+            def execute(self, sql, params):
+                self.calls.append((sql, params))
+        conn = FakeConn()
+        self.assertFalse(import_neon.record_comment_visibility(
+            conn, "abcdefghijk", [{"id": "present"}], 2
+        ))
+        self.assertEqual(conn.calls, [])
+
+    def test_visibility_scan_updates_only_after_complete_export(self):
+        class FakeConn:
+            def __init__(self):
+                self.calls = []
+            def execute(self, sql, params):
+                self.calls.append((sql, params))
+        conn = FakeConn()
+        checked = import_neon.record_comment_visibility(
+            conn, "abcdefghijk", [{"id": "present"}], 1
+        )
+        self.assertTrue(checked)
+        self.assertEqual(len(conn.calls), 2)
+        self.assertEqual(conn.calls[0][1], ("abcdefghijk", ["present"]))
+        self.assertEqual(conn.calls[1][1], ("abcdefghijk", ["present"]))
+
     def test_fetch_uses_video_specific_directory(self):
         with tempfile.TemporaryDirectory() as root:
             with patch.object(import_neon, "run") as run:
