@@ -136,6 +136,17 @@ def fetch(video_id, tmp, cookies_path=None):
     if cookies_path:
         args[-1:-1] = ["--cookies", cookies_path]
     p = run(args, timeout=60)
+    # YouTube periodically rejects the default logged-in player client with
+    # HTTP 403. Retry once with the documented web_embedded client before
+    # treating the video as unavailable. A failed fetch never counts as a
+    # successful visibility scan.
+    if not os.path.exists(info_path) and "HTTP Error 403" in (p.stderr or ""):
+        retry_args = list(args)
+        retry_args[-1:-1] = [
+            "--extractor-args",
+            "youtube:player_client=default,web_embedded",
+        ]
+        p = run(retry_args, timeout=60)
     if not os.path.exists(info_path):
         return None, p.stderr[-500:], []
     try:
@@ -337,7 +348,12 @@ def main():
               (status,stats["scanned"],stats["added_comments"],stats["added_live_chat"],
                stats["errors"],json.dumps(stats),run_id))
             conn.commit()
-            print(json.dumps({"run_id":run_id,"status":status,**stats}))
+            summary = {"run_id":run_id,"status":status,**stats}
+            print(json.dumps(summary))
+            # Do not let GitHub Actions report a green run when some videos
+            # failed. The run record above remains available for diagnostics.
+            if stats["errors"]:
+                raise SystemExit(1)
         except Exception as exc:
             conn.execute("""UPDATE mongoguard_import_runs SET finished_at=now(),status='failed',
               errors=errors+1,details=%s WHERE id=%s""",
