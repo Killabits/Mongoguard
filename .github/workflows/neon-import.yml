@@ -33,7 +33,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
-          MONGOGUARD_RESCAN_BATCH: "2"
+          MONGOGUARD_RESCAN_BATCH: "1"
         run: |
           test -n "$DATABASE_URL" || (echo "::error::GitHub Actions secret DATABASE_URL is not configured"; exit 1)
           test -n "$YOUTUBE_COOKIES" || (echo "::error::GitHub Actions secret YOUTUBE_COOKIES is not configured; export a Netscape-format cookie file from a YouTube session and add it as a repository Actions secret."; exit 1)
