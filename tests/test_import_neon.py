@@ -87,6 +87,34 @@ class NeonImporterUnitTests(unittest.TestCase):
         self.assertEqual(conn.calls[0][1], ("abcdefghijk", ["present"]))
         self.assertEqual(conn.calls[1][1], ("abcdefghijk", ["present"]))
 
+    def test_visibility_scan_never_flags_fallback_source_ids(self):
+        # Comments without a YouTube ID are stored with synthetic fallback
+        # IDs that can never appear in a raw export. They must be excluded
+        # from absence tracking or live comments get flagged as deleted.
+        class FakeConn:
+            def __init__(self):
+                self.calls = []
+            def execute(self, sql, params):
+                self.calls.append((sql, params))
+        conn = FakeConn()
+        checked = import_neon.record_comment_visibility(
+            conn, "abcdefghijk", [{"text": "Hej världen"}], 1
+        )
+        self.assertTrue(checked)
+        self.assertEqual(conn.calls[0][1], ("abcdefghijk", []))
+        self.assertEqual(conn.calls[1][1], ("abcdefghijk", []))
+        for sql, _ in conn.calls:
+            self.assertIn("NOT LIKE", sql)
+            self.assertIn("fallback:", sql)
+
+    def test_fetch_uses_configured_timeout(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(import_neon, "run") as run:
+                run.return_value.returncode = 1
+                run.return_value.stderr = "unavailable"
+                import_neon.fetch("abcdefghijk", root)
+            self.assertEqual(run.call_args.kwargs["timeout"], import_neon.FETCH_TIMEOUT)
+
     def test_fetch_uses_video_specific_directory(self):
         with tempfile.TemporaryDirectory() as root:
             with patch.object(import_neon, "run") as run:
