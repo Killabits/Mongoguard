@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import app as mongo_app
 
@@ -63,6 +63,22 @@ class SearchApiTests(unittest.TestCase):
     def test_api_requests_are_not_visitor_page_logs(self, log_warning):
         self.client.get("/health", headers={"CF-Connecting-IP": "203.0.113.25"})
         log_warning.assert_not_called()
+
+    def test_missing_database_url_raises_clear_error(self):
+        with patch.object(mongo_app, "_pool", None), patch.object(mongo_app, "DATABASE_URL", None):
+            with self.assertRaises(RuntimeError):
+                mongo_app.get_pool()
+
+    def test_rows_borrows_connection_from_pool(self):
+        pool = MagicMock()
+        conn = pool.connection.return_value.__enter__.return_value
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.description = [("n",)]
+        cur.fetchall.return_value = [{"n": 7}]
+        with patch.object(mongo_app, "get_pool", return_value=pool):
+            self.assertEqual(mongo_app.rows("SELECT 1"), [{"n": 7}])
+        pool.connection.assert_called_once()
+        cur.execute.assert_called_once_with("SELECT 1", ())
 
     def test_empty_search_does_not_query_database(self):
         with patch("app.rows") as rows:
