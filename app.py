@@ -3,13 +3,27 @@
 import os
 import ipaddress
 from datetime import datetime, timezone
-import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 from flask import Flask, jsonify, render_template, request
 
 DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("NEON_DATABASE_URL")
 VALID_TYPES = {"all", "comment", "live_chat"}
 app = Flask(__name__)
+
+# Reuse a small number of database connections across requests. Render currently
+# runs one Gunicorn worker with multiple threads, so a modest pool is sufficient.
+db_pool = (
+    ConnectionPool(
+        conninfo=DATABASE_URL,
+        min_size=1,
+        max_size=5,
+        timeout=10,
+        kwargs={"row_factory": dict_row, "connect_timeout": 10},
+        open=True,
+    )
+    if DATABASE_URL else None
+)
 
 
 @app.after_request
@@ -39,9 +53,9 @@ def log_public_page_visit(response):
     return response
 
 def rows(sql, params=()):
-    if not DATABASE_URL:
+    if db_pool is None:
         raise RuntimeError("DATABASE_URL saknas; konfigurera Neon-anslutningen i driftmiljön.")
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
+    with db_pool.connection() as conn:
         with conn.cursor() as cur:
             cur.execute(sql, params)
             return cur.fetchall() if cur.description else []
@@ -178,9 +192,9 @@ def leaderboard():
         ):
             return jsonify(cached["payload"])
 
-        if not DATABASE_URL:
+        if db_pool is None:
             raise RuntimeError("DATABASE_URL saknas")
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
+        with db_pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = '120000ms'")
                 cur.execute("SELECT COUNT(*)::int AS n FROM videos")
@@ -220,7 +234,9 @@ def leaderboard_lookup():
         escaped_words = [re.escape(word) for word in words]
         body = r"[^[:alnum:]_]+".join(escaped_words)
         pattern = r"(^|[^[:alnum:]_])" + body + r"([^[:alnum:]_]|$)"
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10) as conn:
+        if db_pool is None:
+            raise RuntimeError("DATABASE_URL saknas")
+        with db_pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = '120000ms'")
                 cur.execute(
