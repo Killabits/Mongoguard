@@ -4,7 +4,7 @@ MongoGuard is a searchable archive of YouTube comments and live-chat messages.
 
 ## Neon-backed application
 
-The Flask search API reads from the Neon PostgreSQL archive. The existing Swedish mobile-friendly interface is retained.
+The Flask search API reads from the Neon PostgreSQL archive through a `psycopg_pool` connection pool, so requests reuse warm connections instead of opening a new TLS connection per query. The existing Swedish mobile-friendly interface is retained.
 
 Set `DATABASE_URL` to the Neon PostgreSQL connection string (SSL enabled) in the hosting environment. Never commit it to Git.
 
@@ -36,7 +36,10 @@ Full-text queries use the existing PostgreSQL `search_document` GIN index.
 - uses stable source IDs and a PostgreSQL uniqueness constraint to avoid repeat inserts;
 - keeps the archive append-only and never deletes existing rows;
 - rotates through older archived videos in batches, so later comments/chat can be picked up;
-- uses a PostgreSQL advisory lock and records each run in `mongoguard_import_runs`.
+- uses a PostgreSQL advisory lock and records each run in `mongoguard_import_runs`;
+- never marks comments as deleted unless they have a stable YouTube source ID.
+
+yt-dlp timeouts are configurable: `MONGOGUARD_DISCOVER_TIMEOUT` (seconds per channel tab, default 90) and `MONGOGUARD_FETCH_TIMEOUT` (seconds per video including comment pagination, default 240). Each video log line reports its fetch duration. Large videos need the higher fetch timeout to finish comment extraction; capping comments instead would break the complete-export check used for deleted-comment detection.
 
 The GitHub Actions workflow `.github/workflows/neon-import.yml` is configured for every 15 minutes and manual runs. It requires two repository Actions secrets:
 
